@@ -18,6 +18,7 @@ coarse_graph = true
 sec4 = true
 inter = true
 point = true
+poi_genres = "eu2011"   # petrol stations, shops, banks and the like under this card's own codes
 
 [source]
 osm = "build/poland.osm.pbf"
@@ -44,7 +45,7 @@ l2_graph = true
 speed_unit = "km/h"
 # Level 5 at the default 40% of the level-4 km puts 12,963 road shapes in one level-5 parcel,
 # past its 16-bit layer offsets (a unit holds 0xffff dwords). 20% keeps it inside.
-level5_share = 0.20
+level5_share = 0.25
 
 [addr]
 # OSM carries no gmina number, so each address goes to the gmina and settlement its addr:city
@@ -52,6 +53,7 @@ level5_share = 0.20
 # and by the factory street file otherwise.
 source = "osm"
 town_first = true
+place_streets = true    # addr:place is the street of an address with no addr:street (villages)
 box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
 
 [targets]

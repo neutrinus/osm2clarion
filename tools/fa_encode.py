@@ -191,6 +191,17 @@ def route_rank(route):
     if route.isdigit(): return (1, len(str(int(route))), int(route), route)
     return (2, 0, 0, route)
 
+def motorway_rank(route, ways):
+    """A route that is mostly motorway and has a letter in its number (A4, S7) goes right after
+    the E-roads: route_rank alone puts every such number last, behind all the plain ones, which
+    left Poland's level 5 with no motorway. None for any other route."""
+    if route_rank(route)[0] != 2: return None
+    km = collections.Counter()
+    for w in ways: km[CLASSES.get(w['hw'], DEFAULT)[1] == 1] += way_km(w['nodes'])
+    if km[True] <= km[False]: return None
+    m = re.search(r'\d+', route)
+    return (0, 1, int(m.group()) if m else 0, route)
+
 def way_km(nodes):
     return sum(math.hypot((b[0] - a[0]) * math.cos(math.radians((a[1] + b[1]) / 2)), b[1] - a[1])
                for a, b in zip(nodes, nodes[1:])) * 111.32
@@ -233,7 +244,7 @@ def pick_level5(ways, share=LEVEL5_SHARE):
     for w in numbered:
         for r in routes(w['ref']): per[r].append(w)
     taken = set()
-    for r in sorted(per, key=route_rank):
+    for r in sorted(per, key=lambda r: motorway_rank(r, per[r]) or route_rank(r)):
         if km5 >= share * km4: break
         LEVEL5_ROUTES.add(r)
         for w in per[r]:
