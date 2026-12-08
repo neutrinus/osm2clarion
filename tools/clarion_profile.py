@@ -81,6 +81,8 @@ class Profile:
         self.l2_classes = l2_classes(rd.get('l2_classes', 'wide'))
         self.coarse_classes = set(rd.get('coarse_classes', COARSE_CLASSES))
         self.coarse_simplify_metres = float(rd.get('coarse_simplify_metres', 20))
+        l5 = rd.get('level5_share')               # level-5 km as a share of level-4 km; fa_encode's when unset
+        self.level5_share = float(l5) if l5 is not None else None
         self.speed_unit = rd.get('speed_unit', 'km/h')      # what the posted-limit signs read in
         if self.speed_unit not in ('km/h', 'mph'):
             raise SystemExit('speed_unit must be km/h or mph, not %r' % self.speed_unit)

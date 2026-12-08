@@ -83,13 +83,43 @@ def ryhti_addresses(path, box=None, municipalities=None):
                        sys.intern((r['town'] or '').strip()), street_swe=sys.intern((r['street_swe'] or '').strip()))
 
 
+class Row:
+    """An address row that reads like the dict _row makes, in a quarter of the memory:
+    a country's OSM addresses run to ten million rows."""
+    __slots__ = ('street', 'dative', 'svf', 'num', 'letter', 'post', 'lat', 'lon', 'town')
+
+    def __init__(self, **kw):
+        for k, v in kw.items():
+            setattr(self, k, v)
+
+    def __getitem__(self, k):
+        try:
+            return getattr(self, k)
+        except AttributeError:
+            raise KeyError(k) from None
+
+    def get(self, k, default=None):
+        return getattr(self, k, default)
+
+    def __contains__(self, k):
+        return k in self.__slots__
+
+    def asdict(self):
+        return {k: getattr(self, k) for k in self.__slots__}
+
+    def __eq__(self, other):
+        return self is other or (isinstance(other, dict) and self.asdict() == other)
+
+    __hash__ = object.__hash__
+
+
 def _osm_row(tags, lat, lon, box):
     street = (tags.get('addr:street') or '').strip()
     hn = split_housenumber(tags.get('addr:housenumber'))
     if not street or hn is None or not _inside(lat, lon, box):
         return None
-    return _row(street, hn[0], hn[1], (tags.get('addr:postcode') or '').strip(), lat, lon,
-                '', (tags.get('addr:city') or '').strip())
+    return Row(**_row(sys.intern(street), sys.intern(hn[0]), sys.intern(hn[1]), (tags.get('addr:postcode') or '').strip(),
+                      lat, lon, '', sys.intern((tags.get('addr:city') or '').strip())))
 
 
 def osm_addresses(pbf, box):
