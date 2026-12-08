@@ -350,6 +350,7 @@ def main():
         for p in a.shapes:
             for R in json.load(open(p))['records']:
                 links.add(R, named_only=True)
+                del R['shapes']      # the links kept hold their shapes; the rest of a country's is most of its size
     found, outline = rows(P, a.pbf, area, addresses)
     if municipality:
         _, path, settlements, _ = ladder(ic, P.country, municipality, fmt.codec)

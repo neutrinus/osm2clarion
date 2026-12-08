@@ -70,6 +70,18 @@ def run_metres(run):
     return sum(metres((a['lon'], a['lat']), (b['lon'], b['lat'])) for a, b in zip(run, run[1:]))
 
 
+class Point:
+    """One point of a shape as the shape index gives it, read like its dict and a third the size:
+    a country keeps millions."""
+    __slots__ = ('word', 'link', 'role', 'lon', 'lat')
+
+    def __init__(self, p):
+        self.word, self.link, self.role, self.lon, self.lat = p['word'], p['link'], sys.intern(p['role']), p['lon'], p['lat']
+
+    def __getitem__(self, k):
+        return getattr(self, k)
+
+
 class Links:
     """Every link of every level-1 drawn shape, by street name and by 0.01-degree cell.
     named_only keeps only labelled shapes and no cell grid, for a whole country, where only
@@ -141,6 +153,8 @@ class Links:
             nm = shape_index.label_name(S['label']).upper().strip() if S['label'] else ''
             if named_only and not nm and not self.places:
                 continue
+            if named_only and pts and not isinstance(pts[0], Point):
+                pts = S['points'] = [Point(P) for P in pts]
             for L in S['links']:
                 js = [j for j, P in enumerate(pts) if P['link'] == L['id']]
                 j0 = js[0] if pts[js[0]]['role'] == 'start' else js[0] - 1
