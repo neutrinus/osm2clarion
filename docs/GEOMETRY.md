@@ -133,6 +133,15 @@ an entry is a facility icon; `code` is the facility's detailed code (hotel chain
 cuisine 901-938, petrol brand 400-488, hospital 2000, rest area 3272), the same point at
 level 1 and level 2 (`clarion_bg.icon_layer`, `icon_side`).
 
+A layer can hold several groups under one header: `nsub, 2*nsub+1`, then per subgroup the
+kind and count word and, for all but the last, the word offset where it ends. Shipped records
+never split a subgroup by count. One polygon subgroup holds up to 676 shapes (QY7 `B48R060R`
+parcel `a75f d062`, layer 9; 581 in the same parcel on QY8) and a point subgroup 4,095.
+The QY7 database keeps one subgroup per kind and mixes types in it. The QY8 ones open a
+subgroup per type, in rising type order except layer 7 (lakes 0x15, then bays 0x14) and 0x25
+last on layer 5. We write one subgroup per layer. The largest level-2 record is 208,744 bytes
+plain (QY7 `B48R068R` parcel `a4af cf22`) and 144,936 on QY8 (`B48R060R` parcel `a62f d022`).
+
 Polygons repeat the first vertex last. Long straight edges are walked in +/-127 steps. A
 parcel that is all sea holds one rectangle `(0,0)->(0,2047)->(2047,2047)->(2047,0)`. A parcel
 that is all land has no layer 1 at all.
@@ -149,9 +158,43 @@ Layers and types seen (level 2 uses `0x50xx`, level 1 the same low byte with `0x
 
 Names section: `u16 6, u16 count` then five `ffff 0000` pairs, then entries
 `u16 type, u16 flags, u16 x, u16 y, u16 len, text` (0x4089/0x8089 area labels such as
-MAR MEDITERRANEO; 0x4068 point labels carry an extra u16 id before the length;
-0x00ff 0x2000 entries are road and ferry names, `1=name;2=ref` style). Level-1 records with
-roads carry further sub-blocks here that are not decoded.
+MAR MEDITERRANEO; 0x00ff 0x2000 entries are road and ferry names, `1=name;2=ref` style).
+Level-1 records with roads carry further sub-blocks here that are not decoded.
+
+The flags' top three bits give the entry's form. 0x2000 is the plain form above, drawn
+centred on x, y. 0x4000 has one more word before the length: two signed bytes, the text's x
+and y offset from the point in parcel units. Place labels (0x68) use it, with about 0x34d9
+on the closer band and 0x69b1 on the wider. 0x6000 has two more words, the second an angle.
+`len` is even and counts the padding byte.
+
+The type's low byte is the label code and its high byte a set of band bits. The unit draws
+an entry only while the map scale's band is among them, and each level is shown at two
+scales or more, so a name is written once per band:
+
+| level | scales | band |
+|---|---|---|
+| 1 | 50 m, 100 m | 0x8000 |
+| 1 | 200 m | 0x4000 |
+| 2 | 500 m | 0x4000 |
+| 2 | 1 km | 0x1000 |
+| 3 | 2 km | 0x8000 |
+| 3 | 4 km | 0x2000 |
+| 4 | 10 km, 16 km | 0x8000 |
+| 5 | 64 km | 0x8000 |
+| 6 | 160 km and wider | 0x8000 |
+
+Measured on the shipped QY8 tiles: level 1 carries water and place names as 0x80cc and
+0x40cc, level 2 as 0x40cc and 0x10cc, level 3 as 0x80cc and 0x20cc, levels 4 and 5 as
+0x80cc alone. Sea, bay and lake names repeat on a grid inside their own polygon at levels 1
+to 3. The grid step is the same in parcel units at every level: about 0.8 parcel east-west
+and 0.64 north-south on the closer band (one to four entries a parcel), and every other point
+both ways on the wider band (at most one). Water too small to hold a grid point gets one
+entry at a single point of its polygon, the same point at every level and band where it is
+big enough. On the Leeds tile the North Sea has 1,101 level-2 entries on 0x4089 in 524
+parcels and 217 on 0x1089, so most level-2 parcels carry no sea name on the 1 km band. Codes
+0x82 to 0x89 (river, canal, island, bay, lake, sea) and 0x68, 0x69, 0xc8 to 0xd2 (places
+and landmarks) draw. Codes 0x8c to 0x95 (forest, park, reserve, golf, airport) are on the
+tiles but the unit never draws them.
 
 ### Section 2
 
@@ -259,7 +302,63 @@ follows a start point or a link end: `0x2000` a style word, `0x1000` a guidance 
 the key, `0x0800` the record itself (`[style] key [G] id`). The last point's node record is
 the trailer: its key, then G when its y carries `0x1000`. G is the link-word index of the
 node's sub-record in the parcel's section-4 record; `rd_build.py --signposts` writes it and
-`sec4_check.py` walks both ways. Counted over every level-1 shape of the
+`sec4_check.py` walks both ways.
+
+A signpost is an entry in that sub-record, which hangs on the node record of the link the
+sign points into. The unit finds it from the route's in and out link at a junction (Navi.exe
+`0x53a484`, ported as `sec4_check.read_sign`). A group header's high byte holds the side the
+out link leaves on, 1 toward later points of its string and 2 toward earlier ones, and its
+compass heading in sixteenths, 0 east and counter-clockwise. An entry's `dir` word holds in
+bits 15-12 the steps along the identical-node keys from the sub-record's node record to the
+in link's record of the same junction, and in bits 11-10 the side the in link's far node
+lies on. On `B48R060R.DAT` of the 2014 QY8 card the steps and the in side hold on 96,617 of
+96,617 entries, the out side on 76,554 of 76,554 groups whose node ends its string, and the
+heading is within one step on 76,129 of 77,440. The unit reads three entries of a group and
+127 bytes of a text, and returns the first entry that fits. The text is
+`0=PLACE;2=ROAD NUMBER;4=EXIT`. QY8 separates the names of a field with `0x1f` and keeps
+its texts in order of first use; QY7 separates them with a colon, sorts the texts, pads the
+record to four bytes and lists no approach for a sign reached over one link. A road number
+gets a plate on the junction view only when a letter leads it (`E75`); the factory writes
+Finnish national roads bare and first (`2=4:E75`), and so do we.
+
+Lanes hang on the in link's node record instead. Its sub-record has `0x4000` in word 12
+and, after the key, the offset E of an extended record. Two zero words sit between the
+last sub-record and the first extended record. At E come five (offset, count) pairs, of
+which the fifth is the lane list, then `ffff 0000`. A lane entry is ten words: the offset
+of the next entry from E or `ffff`, the end code in bits 15-14 (1 when the in node is the
+last point of its string, 2 when the first), the lane count in bits 15-12 of the third,
+five zeros, a distance word (0 on QY8, `7f00` on QY7) and the exit count. Each exit is
+four words: `0x1000`, the ring steps from the in node record to the out link's in bits 8-5
+and the out link's side in bits 4-3; the lane mask, bit 15 the leftmost lane; `00ff`; and
+`8000` (QY7 `bfe0`). One zero word ends every entry and QY7 adds a second after the last.
+The unit reads this at Navi.exe `0x53b81c` and `0x53b440`, ported as
+`sec4_check.read_lanes`, and works the arrows out from the road shapes. On `B48R060R.DAT`
+the end code fits 12,762 of 12,762 entries on a string end, every one of 31,365 exits stays
+on the ring with a link on its side, and the masks cover every lane on 13,031 of 13,031
+entries. An exit can carry more word pairs, counted in the high byte of its third word:
+the rest of its path, one `(node record, side << 14)` per further link. The unit steps
+over them. `sec4_write.lane_words` rebuilds 9,210 of 9,210 factory lists that have no other
+list and the `8000` tail, paths included. `rd_build.py` writes no paths yet.
+
+The reader runs only for a route that arrives on a link of class 0, 1 or 2 (`0x555adc`), at
+a crossing whose kind is 5 to 17 or 23 (`0x5555c4`), and the unit keeps the lanes only at a
+fork it recognises (`0x538ca0`): two exits kept for patterns 2 to 7, three for 8, 11 and 14.
+It fills straight, half-left and half-right arrows and no others. `sec4_check.py` ports the
+kind for a class 0-2 arrival (`0x5e75c8`, `0x5ec80c`), the fork pattern (`0x5ea908`,
+`0x5ed5bc`, `0x5ee068`, `0x554a2c`) and the filter, as `crossing_kind`, `fork_pattern` and
+`lanes_shown`, and prints how many entries of a tile would be drawn for some route. On
+`B48R060R.DAT` that is 2,734 of 14,320: 11,546 sit on class 3 to 9 and are never read, and
+2,734 of the 2,763 with lanes on class 1 or 2 pass. The left and right the port works out
+agree with the factory masks on 4,769 of 4,807 two-way routes. Headings grow leftwards. A
+route that stays on a carriageway past a slip road is kind `0x16` and gets no lanes.
+
+`rd_build.py --signposts` takes the lanes from `turn:lanes` (`:forward` and `:backward`
+on a two-way road) at the node where the OSM way ends, when two or more links leave it.
+Each lane's values pick exits by their turn. An entry is written only when every lane
+finds an exit at that node, so a left-turn lane whose turn comes one node later, across
+the far carriageway of a divided road, is left out for now.
+
+Counted over every level-1 shape of the
 Tromso tile `B68R058R.DAT`, 7,520 shapes, `0x0800` is set on 7,520 start, 7,373 first-of-link
 and 15,797 inner points, and clear on 5,818 link ends and 7,520 last points, with no
 exceptions. The German tile `B48R060R.DAT`, 1,344,744 shapes, agrees to within 0.1%, and
@@ -345,6 +444,17 @@ holds a rule for each unless noted.
   sets 7 from `junction=roundabout|circular`, and 3 on both formats for a `motorway_link` or a
   one-way `*_link` on a connector of 120 m or more. That last rule matches the factory on 87.1% of a
   UK sample and 88.2% of a Finnish QY7 one; code 1 follows no rule found yet.
+- Junction field. Bits 11-9 of shape word 3 and of graph w4 say what a link is inside a
+  junction: 0 on 98.3% of links, 1 on a link inside a junction (1.1% on QY8 B48R060R, median
+  18 units, 97% under 60), 2 on a turning link (0.6%, three in four one-way), 3 rare. Shape and
+  graph agree at both levels (660,878 of 660,878 level-1 link ends on B30R070R) and a
+  level-2 link has the field of every level-1 link under it (35,804 of 35,804). The unit
+  joins the guide points along marked links into one manoeuvre. The writer sets 1 on the one
+  shape it can name: a link of up to 34 m, class 8 or better, that joins the two carriageways
+  of one road (`rd_build.inside_links`). Factory links of that shape carry 1, 2 or 3 on 20,962
+  of 21,129 in Germany, 3,046 of 3,078 in the UK and 1,628 of 1,652 on QY7 Finland; that is a
+  quarter of the factory's marks, the rest sit at turning lanes and islands and follow no
+  rule found yet. `card_check.py` has both rules as `junction_marks`.
 - Level-2 part B, link triples. The third word names the level-1 node next along the
   link from the node's level-1 twin: the far end of the twin's level-1 link under that
   level-2 link (344,147 of 344,147 link ends with such a link). No level-2 link walks down
@@ -373,6 +483,26 @@ holds a rule for each unless noted.
   two-way (24,373 of 24,373). A level-3 shape is drawn one-way where the level-4 link at the
   same place is (QY8 30,685 of 31,114, QY7 27,538 of 27,583), with 0x4000 for traffic along
   the drawn points.
+- Level-2 nodes. A level-2 link is about three level-1 links long (classes 3, 4, 5 and 7;
+  class 6 less than two), because a place where only two level-2 links meet is rarely a
+  node: 19.8% of such places on four QY8 tiles and 10.0% on three QY7 tiles. It is always one
+  where class, link code, the levels above, name or route number differs across it (100% of
+  each), and where the one-way sense does (95%). A change of speed, a turn ban or a side
+  street of a lower class does not make one. The writer joins the ways of a road at level 2
+  on those terms, with the speed held to as well so a link has one travel time
+  (`rd_build.join_ways`); level 1 keeps a node at every way boundary. About a fifth of the
+  factory's two-link nodes have no reason found. No card rule.
+- Level-2 link length. No QY7 link is over 3,500 m (2 of 831,832 on five tiles). The extra
+  nodes sit on the level-1 parcel lines inside the level-2 parcel (512, 1024 and 1536 in
+  level-2 units). QY8 has 0.1% over 3,500 m and no node on those lines; its extra nodes sit
+  on that grid moved back a quarter parcel, x or y 1536 at level 1 and 384 past each 512 at
+  level 2, at both levels. Level 1 is built on the level 2 of before the join and is not
+  changed by it, so the writer cuts a longer link only where level 1 has a node already: on
+  QY7 at a level-1 parcel line, else at a node the join took away or where a level-1 shape
+  ends; on QY8, which names no node across a level-1 line, at the last two only
+  (`rd_build.cap_cuts`). A link with no such point in reach stays long. Of the two level-1
+  nodes on the line one is the level-2 node's twin and carries 0x2000 (factory B58R050R: the
+  other is clear on 6,267 of 6,267). No card rule.
 - Names items. On QY8 the last three words of a level-1 item vary by area, as on QY7:
   B58R060R has 514,772 items and no value on more than 0.7% of them. The writer's fixed
   `000e 0008 000d` is one such value, not a constant of the format. No card rule.
@@ -419,7 +549,8 @@ land parcels at the finer level, or accept the gap.
 
 - Section 2: which link a road name belongs to (the second names sub-table), the meaning of
   w4/w5 and the extra words, and node flag 0x2000.
-- Section 4 (type 0x93) in large tiles.
+- Section 4: the extended records other than lanes, and who reads the heading in a group
+  header.
 - Header words w3/w4 (`347a 2aef`) and the layer-4 group format `0002 0005`.
 - The order the original writer lays out directories and blocks. The reader records the
   original order so that real tiles rebuild byte-identically; new tiles get table,

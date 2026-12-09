@@ -150,6 +150,25 @@ class TestCoarseShapes(unittest.TestCase):
         runs = lev_roads.chains([a, b, c])
         self.assertEqual(sorted(len(r['nodes']) for r in runs), [2, 3])
 
+    def test_link_runs_chain_graph_links(self):
+        def it(lid, pts, cls=4, ref='41', up=None, way=0): return (cls, ref, pts, lid, up, way, False)
+        items = [it(2, [(5, 0), (9, 0)]), it(1, [(0, 0), (5, 0)]), it(3, [(9, 0), (9, 5)]),
+                 it(4, [(5, 0), (5, 5)], ref='42'),            # another route at the junction
+                 it(5, [(9, 5), (9, 9)], up=7),                # another level-5 link
+                 it(6, [(9, 9), (9, 1)], way=1)]               # one-way
+        runs = [[r[3] for r in run] for run in lev_roads.link_runs(items)]
+        self.assertEqual(sorted(runs), [[1, 2, 3], [4], [5], [6]])
+
+    def test_link_runs_take_the_next_id_at_a_fork(self):
+        items = [(4, '41', [(0, 0), (5, 0)], 1, None, 0, False), (4, '41', [(5, 0), (5, 9)], 3, None, 0, False),
+                 (4, '41', [(5, 0), (9, 0)], 2, None, 0, False)]
+        self.assertEqual([[r[3] for r in run] for run in lev_roads.link_runs(items)], [[1, 2], [3]])
+
+    def test_one_shape_for_a_run(self):
+        w = lev_roads.shape(4, 4, [[(0, 0), (5, 0)], [(9, 0)], [(9, 5)]], ids=[1, 2, 3])
+        s = lev_roads.decode(w, 4)
+        self.assertEqual([lid for lid, _ in s['links']], [1, 2, 3])
+
 
 class TestLevel2Chains(unittest.TestCase):
     NODES = [(100, 100), (300, 120), (500, 300)]
@@ -306,10 +325,11 @@ class TestAreaRoads(unittest.TestCase):
         inside = lambda p: p[0] < 10
         cross = lambda a, b: (10.0, a[1] + (b[1] - a[1]) * (10 - a[0]) / (b[0] - a[0]))
         pts = [(0, 0), (5, 0), (15, 0), (20, 0), (5, 5), (6, 5)]
-        runs = osm_roads.clip(pts, inside, cross)
-        self.assertEqual(runs[0], [(0, 0), (5, 0), (10.0, 0.0)])
-        self.assertEqual(runs[1][0][0], 10.0)
-        self.assertEqual(runs[1][1:], [(5, 5), (6, 5)])
+        self.assertEqual(osm_roads.clip(pts, inside, cross), [pts], 'a way that comes back is not cut')
+        self.assertEqual(osm_roads.clip(pts[:4], inside, cross), [[(0, 0), (5, 0), (10.0, 0.0)]])
+        runs = osm_roads.clip(pts[2:], inside, cross)
+        self.assertEqual(runs[0][0][0], 10.0)
+        self.assertEqual(runs[0][1:], [(5, 5), (6, 5)])
         self.assertEqual(osm_roads.clip([(11, 0), (12, 0)], inside, cross), [])
 
 
@@ -325,11 +345,11 @@ class TestCollapse(unittest.TestCase):
     def test_merge_stops_at_the_longest_length_word(self):
         import lev_graph
         def link(a, b):
-            return dict(a=a, b=b, length=60000.0, cls=1, speed=90.0, direction=0, parcel=(0, 0),
+            return dict(a=a, b=b, length=40000.0, cls=1, speed=90.0, direction=0, parcel=(0, 0),
                         child=(0, 0), next_a=b, next_b=a, pa=(0, 0), pb=(0, 0))
         per = {(0, 0): [link(1, 2), link(2, 3), link(3, 4)]}
         lev_graph.collapse(per)
-        self.assertEqual(sorted(l['length'] for l in per[(0, 0)]), [60000.0, 120000.0])
+        self.assertEqual(sorted(l['length'] for l in per[(0, 0)]), [40000.0, 80000.0])
 
 
     def test_a_one_way_link_does_not_join_a_two_way_one(self):
@@ -341,6 +361,21 @@ class TestCollapse(unittest.TestCase):
         per = {(0, 0): [link(1, 2, 0), link(2, 3, 1), link(3, 4, 1), link(4, 5, 0)]}
         lev_graph.collapse(per)
         self.assertEqual(sorted((l['direction'], l['length']) for l in per[(0, 0)]), [(0, 100.0), (0, 100.0), (1, 200.0)])
+
+    def test_level_4_keeps_the_node_where_a_level_2_shape_ends(self):
+        # factory: no level-4 node inside a level-2 shape (0 of 20,873 on QY7, 0 of 27,272 on
+        # QY8); a shape end inside a parcel keeps its node on 49% and 64%; a parcel line is joined over
+        import lev_graph
+        A, B, C, D = ((0, 0), 1), ((0, 0), 2), ((0, 0), 3), ((0, 0), 4)
+        E = ('edge', 2048, 100); F = ((0, 1), 0)
+        def link(a, b, shape):
+            return dict(a=a, b=b, length=100.0, cls=3, speed=80.0, direction=0, parcel=(0, 0), shape=shape,
+                        child=(0, 0), next_a=b, next_b=a, pa=(0, 0), pb=(0, 0), up=frozenset({4}))
+        make = lambda: {(0, 0): [link(A, B, 's1'), link(B, C, 's1'), link(C, D, 's2'), link(D, E, 's2'), link(E, F, 's3')]}
+        per = make(); lev_graph.collapse(per, 4)
+        self.assertEqual(sorted((l['a'], l['b']) for l in per[(0, 0)]), [(A, C), (C, F)])
+        per = make(); lev_graph.collapse(per, 5)
+        self.assertEqual([(l['a'], l['b']) for l in per[(0, 0)]], [(A, F)])
 
     def test_a_ring_link_does_not_join_the_road_through_it(self):
         import lev_graph
@@ -354,3 +389,174 @@ class TestCollapse(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestLevel5OnePiece(unittest.TestCase):
+    """Factory level 5 is one piece but for a few islands: 36,320 of 36,432 nodes on QY7 and
+    82,360 of 82,538 on QY8 are in the largest part."""
+
+    def setUp(self):
+        self.old = fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5
+
+    def tearDown(self):
+        fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5 = self.old
+
+    def way(self, wid, ref, pts, hw='trunk'):
+        return dict(id=wid, hw=hw, ref=ref, nodes=[list(p) for p in pts])
+
+    def test_a_far_stretch_of_a_route_stays_on_level_4(self):
+        ways = [self.way(1, '1', [(0, 60), (1, 60)]), self.way(2, '1', [(1, 60), (2, 60)]),
+                self.way(3, '1', [(5, 60), (5.01, 60)]),            # the same number, joined to nothing
+                self.way(4, '100', [(1, 60), (1, 62)], 'primary')]
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.coarse_levels('trunk', '1', None, 1), (5, 4))
+        self.assertEqual(fa_encode.coarse_levels('trunk', '1', None, 3), (4,))
+        self.assertEqual(fa_encode.coarse_levels('primary', '100', None, 4), (4,))
+
+    def test_a_ferry_that_joins_no_level_5_road_stays_on_level_4(self):
+        ways = [self.way(1, '1', [(0, 60), (2, 60)]), self.way(2, '100', [(2, 60), (2, 62)], 'primary'),
+                self.way(3, None, [(2, 62), (2.1, 62)], 'ferry'), self.way(4, None, [(0, 60), (0, 59.9)], 'ferry')]
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.coarse_levels('ferry', None, None, 3), (4,))
+        self.assertEqual(fa_encode.coarse_levels('ferry', None, None, 4), (5, 4))
+
+    def test_two_large_parts_both_stay(self):
+        ways = [self.way(1, '1', [(0, 60), (2, 60)]), self.way(2, '1', [(5, 60), (6, 60)])]
+        fa_encode.pick_level5(ways, share=1.0)
+        self.assertEqual(fa_encode.OFF5, frozenset())
+
+    def test_a_long_ferry_that_lands_on_no_level_5_road_stays_on_level_4(self):
+        ways = [self.way(1, '1', [(0, 60), (2, 60)]), self.way(2, '100', [(2, 60), (2, 62)], 'primary'),
+                self.way(3, None, [(2, 62), (20, 62)], 'ferry')]            # longer than every road together
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.coarse_levels('ferry', None, None, 3), (4,))
+        self.assertEqual(fa_encode.coarse_levels('trunk', '1', None, 1), (5, 4))
+
+
+class TestLevel5Order(unittest.TestCase):
+    """Factory level 5 falls with the class: motorway and trunk km are on it at 79% (QY7) and 84%
+    (QY8) of their level-4 km, the next class at 18 and 25%. Its share of the level-4 road km is
+    43 and 46%, ferries left out."""
+
+    def setUp(self):
+        self.old = fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5, fa_encode.OFF4
+
+    def tearDown(self):
+        fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5, fa_encode.OFF4 = self.old
+
+    def way(self, wid, ref, pts, hw='primary'):
+        return dict(id=wid, hw=hw, ref=ref, nodes=[list(p) for p in pts])
+
+    def test_a_trunk_route_goes_before_a_primary_with_a_lower_number(self):
+        ways = [self.way(1, '22', [(0, 60), (1, 60)]), self.way(2, '30', [(1, 60), (2, 60)]),
+                self.way(3, '41', [(2, 60), (3, 60)], 'trunk')]
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.LEVEL5_ROUTES, {'41'})
+
+    def test_a_route_is_of_the_class_most_of_it_has(self):
+        ways = [self.way(1, '22', [(0, 60), (1, 60)]), self.way(2, '30', [(1, 60), (1.1, 60)], 'trunk'),
+                self.way(3, '30', [(1.1, 60), (2, 60)])]
+        self.assertEqual(fa_encode.route_class(ways[1:]), 4)
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.LEVEL5_ROUTES, {'22'})
+
+    def test_motorway_and_trunk_are_one_tier_in_number_order(self):
+        ways = [self.way(1, '3', [(0, 60), (1, 60)], 'trunk'), self.way(2, '9', [(1, 60), (2, 60)], 'motorway'),
+                self.way(3, '5', [(2, 60), (3, 60)])]
+        fa_encode.pick_level5(ways, share=0.3)
+        self.assertEqual(fa_encode.LEVEL5_ROUTES, {'3'})
+
+    def test_ferries_take_none_of_the_share(self):
+        ways = [self.way(1, '1', [(0, 60), (1, 60)], 'trunk'), self.way(2, '2', [(1, 60), (2, 60)], 'trunk'),
+                self.way(3, '3', [(2, 60), (3, 60)], 'trunk'), self.way(4, '4', [(3, 60), (4, 60)], 'trunk'),
+                self.way(5, None, [(0, 60), (0, 20)], 'ferry')]            # lands on road 1, far longer than the roads
+        km5, km4 = fa_encode.pick_level5(ways, share=0.5)
+        self.assertEqual(fa_encode.LEVEL5_ROUTES, {'1', '2'}, 'half of the road km, whatever the ferry is')
+        self.assertEqual(fa_encode.coarse_levels('ferry', None, None, 5), (5, 4), 'it lands on a level-5 road')
+        self.assertGreater(km5, 0.9 * km4, 'the km handed back count the ferry')
+
+
+class TestNoLiftedStubs(unittest.TestCase):
+    """A lifted road may not stop where the road goes on: 2 of 640 lifted dead ends do on the
+    QY7 factory tiles, and 0.03% (QY7) and 0.4% (QY8) of level-4 nodes have one link."""
+
+    def setUp(self):
+        self.old = fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5, fa_encode.OFF4
+
+    def tearDown(self):
+        fa_encode.LEVEL5_ROUTES, fa_encode.PIECES, fa_encode.OFF5, fa_encode.OFF4 = self.old
+
+    def way(self, wid, ref, pts, hw='primary'):
+        return dict(id=wid, hw=hw, ref=ref, nodes=[list(p) for p in pts])
+
+    def roads(self, tail):
+        # road 1 west to east, road 50 north off it in two ways, then a street going on
+        return [self.way(1, '1', [(0, 60), (1, 60), (2, 60)], 'trunk'),
+                self.way(2, '50', [(1, 60), (1, 60.001)]), self.way(3, '50', [(1, 60.001), (1, 60 + tail)]),
+                self.way(4, None, [(1, 60 + tail), (1, 61)], 'residential')]
+
+    def test_a_short_stub_comes_off_back_to_the_junction(self):
+        ways = self.roads(0.002)
+        self.assertEqual(fa_encode.stubs(ways[:3], ways), {2, 3})
+        fa_encode.pick_level5(ways)
+        self.assertEqual(fa_encode.coarse_levels('primary', '50', None, 3), ())
+        self.assertTrue(fa_encode.coarse_levels('trunk', '1', None, 1))
+
+    def test_a_long_spur_stays(self):
+        ways = self.roads(0.5)
+        self.assertEqual(fa_encode.stubs(ways[:3], ways), set())
+
+    def test_a_real_dead_end_stays(self):
+        ways = self.roads(0.002)[:3]
+        self.assertEqual(fa_encode.stubs(ways, ways), set())
+
+    def test_a_ferry_and_the_road_to_it_stay(self):
+        ways = self.roads(0.002)[:3] + [self.way(4, None, [(1, 60.002), (1, 60.1)], 'ferry'),
+                                         self.way(5, None, [(1, 60.1), (1, 60.2)], 'residential')]
+        self.assertEqual(fa_encode.stubs(ways[:4], ways), set())
+
+
+class TestCoarseRank(unittest.TestCase):
+    def test_a_level_4_link_off_level_5_ranks_one(self):
+        # factory QY7: 719,740 level-4 ends carry 1 against 721,376 with no level above; level 5 all 0
+        import lev_graph
+        self.assertEqual(lev_graph.length_top(4, frozenset({4})), 1)
+        self.assertEqual(lev_graph.length_top(4, frozenset({4, 5})), 0)
+        self.assertEqual(lev_graph.length_top(5, frozenset({4, 5})), 0)
+
+    def test_the_rank_reaches_the_length_word(self):
+        import rd_encode
+        a, b = rd_encode.cost_words(1500, 80, reserved=False, length_top=1)
+        self.assertEqual((b >> 14, a >> 15), (1, 0))
+        self.assertEqual(rd_encode.unscaled(b & 0x3fff), rd_encode.unscaled(rd_encode.cost_words(1500, 80, False)[1]))
+
+
+class TestLiftLess(unittest.TestCase):
+    """Factory class 5 with a level above: 58 of 4,344 and 724 of 33,094 link ends on two Finnish
+    QY7 tiles, 32 of 34,278 on a British QY8 one, 7,524 of 31,372 on a Norwegian one."""
+
+    def setUp(self):
+        self.old = fa_encode.LIFT_SECONDARY, fa_encode.LIFT_ROUTES, fa_encode.LEVEL5_ROUTES, fa_encode.PIECES
+
+    def tearDown(self):
+        fa_encode.LIFT_SECONDARY, fa_encode.LIFT_ROUTES, fa_encode.LEVEL5_ROUTES, fa_encode.PIECES = self.old
+
+    def test_a_numbered_secondary_road_stays_on_level_2(self):
+        fa_encode.LEVEL5_ROUTES, fa_encode.PIECES = set(), {}
+        self.assertEqual(fa_encode.coarse_levels('secondary', '427'), ())
+        self.assertEqual(fa_encode.coarse_levels('primary', '41'), (4,))
+        self.assertEqual(fa_encode.coarse_levels('trunk', '1'), (4,))
+
+    def test_the_profile_lifts_them_all_or_by_route(self):
+        fa_encode.LEVEL5_ROUTES, fa_encode.PIECES = set(), {}
+        fa_encode.LIFT_ROUTES = frozenset({'427'})
+        self.assertEqual(fa_encode.coarse_levels('secondary', '427'), (4,))
+        self.assertEqual(fa_encode.coarse_levels('secondary', '4;427'), (4,))
+        self.assertEqual(fa_encode.coarse_levels('secondary', '428'), ())
+        fa_encode.LIFT_ROUTES, fa_encode.LIFT_SECONDARY = frozenset(), True
+        self.assertEqual(fa_encode.coarse_levels('secondary', '428'), (4,))
+
+    def test_the_profile_keys(self):
+        P = clarion_profile.load('iceland')
+        self.assertFalse(P.lift_secondary)
+        self.assertEqual(P.lift_routes, set())

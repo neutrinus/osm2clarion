@@ -4,7 +4,7 @@
 Header (big-endian, unit = 4 bytes): w0,w1 parcel code, w2 type (0x19), w7..w20 seven
 (offset,length) unit pairs (w9,w10 geometry, w11,w12 names, w15,w16 point index). Geometry
 at unit 11: layer table of (offset,length) pairs, then groups of 0001 0003, kind byte (0x80
-polygon, 0x40 polyline, 0x00 point), count byte, shapes (nvertices, type, ref, x0, y0, int8
+polygon, 0x40 polyline, 0x00 point), count, shapes (nvertices, type, ref, x0, y0, int8
 dx,dy deltas). parse_record refuses a road-shape record (w2=0x00fa, counts shapes not units)
 rather than return it short of its tail.
 """
@@ -30,7 +30,7 @@ LEVELS = {5: dict(cols=11, rows=11, dir_meshes=88, typ=0x90, seatype=0x8012, coa
 # OSM kind -> (layer, class); class is the low 12 bits of the shape type, read off factory
 # tile B48R060R (Koeln): 01a forest, 01d park, 015 lake, 014 river.
 AREA_CLASSES = {'forest': (3, 0x01a), 'heath': (3, 0x01b), 'park': (3, 0x01d),
-                'water': (7, 0x015), 'river': (7, 0x014)}
+                'water': (7, 0x015), 'river': (7, 0x014), 'bay': (7, 0x014)}   # shipped bays and fjords are 014
 
 def tile_cell(name):
     """South-west mesh (y0, x0) of tile BbbRrrr: filenames are hexadecimal."""

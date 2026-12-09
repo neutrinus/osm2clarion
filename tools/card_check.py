@@ -29,6 +29,7 @@ Exit status: 0 if every rule passes on the card under test, 1 otherwise (factory
 import argparse
 import collections
 import json
+import math
 import os
 import struct
 import sys
@@ -270,11 +271,14 @@ def cross(L1, pc, e):
     return (npc, k)
 
 
-def walk_l1(L1, start, nxt, target, budget):
-    """Follow L1 from start via the first hop nxt to target. (status, path, length_m)."""
+def walk_l1(L1, start, nxt, target, budget, across=None):
+    """Follow L1 from start via the first hop nxt to target. (status, path, length_m).
+    across: the parcel of nxt where the triple names the twin over a level-1 line (QY7)."""
     pc, k = start
     cn = L1[pc]['nodes'][k]
     e0 = [e for e in cn['entries'] if (e['other'] & 0x3fff) == nxt]
+    if across is not None:
+        e0 = [e for e in e0 if e['cls'] & 0x8000 and cross(L1, pc, e) == (across, nxt)]
     if not e0:
         return 'w4 not adjacent', [start], 0
     e0 = next((e for e in e0 if not e['cls'] & 0x8000), e0[0])
@@ -346,7 +350,8 @@ def expand_l2_links(L1, L2):
                 if tgt[0] not in L1 or fx['child'] >= len(L1[tgt[0]]['nodes']):
                     continue
                 l2len = graph_len(e['b'])
-                status, path, l1len = walk_l1(L1, own, w4 & 0x3fff, tgt, max(3 * l2len, l2len + 400))
+                status, path, l1len = walk_l1(L1, own, w4 & 0x3fff, tgt, max(3 * l2len, l2len + 400),
+                                              l1_parcel(pc2, w2) if w2 != x['parcel'] else None)
                 yield pc2, k, f, status, l1len, l2len, path, e['cls'] & 0xf
 
 
@@ -736,7 +741,9 @@ def check_roundabouts(L1, L2, SH1, fmt=None):
 def check_shape_link_codes(L1, L2, SH1, SH2):
     """A shape's link code, the top nibble of word 3, is the w4 code of each of its links
     in the graph, at levels 1 and 2. Factory: 3,812,205 of 3,812,205 level-1 links and
-    187,373 of 187,373 level-2 links on five tiles of both formats, codes 0 to 9."""
+    187,373 of 187,373 level-2 links on five tiles of both formats, codes 0 to 9. The
+    junction field under it, word 3 bits 11-9, is in w4 too: 660,878 of 660,878 level-1 link
+    ends and 38,810 of 38,810 at level 2 on QY8 B30R070R."""
     st = collections.Counter()
     bad = []
     l1 = {pc: (w, shapes) for pc, w, shapes in road_shapes(SH1)}
@@ -752,6 +759,8 @@ def check_shape_link_codes(L1, L2, SH1, SH2):
                 continue
             code = {(e['cls'] & 0xf, e['id'] & 0x1fff): e['w4'] >> 12
                     for n in recs[pc]['nodes'] for e in n['entries'] if not e['cls'] & 0x8000}
+            field = {(e['cls'] & 0xf, e['id'] & 0x1fff): e['w4'] >> 9 & 7
+                     for n in recs[pc]['nodes'] for e in n['entries'] if not e['cls'] & 0x8000}
             for S in shapes:
                 for lid in S['links'] if S['length'] else ():
                     g = code.get((S['cls'], lid & 0x1fff))
@@ -762,7 +771,82 @@ def check_shape_link_codes(L1, L2, SH1, SH2):
                     if g != w[S['at'] + 3] >> 12:
                         st['%d:code differs' % level] += 1
                         bad.append((level, pc, S['cls'], lid & 0x1fff, w[S['at'] + 3] >> 12, g))
+                    if field[S['cls'], lid & 0x1fff] != w[S['at'] + 3] >> 9 & 7:
+                        st['%d:junction field differs' % level] += 1
+                        bad.append((level, pc, S['cls'], lid & 0x1fff, w[S['at'] + 3] >> 9 & 7, field[S['cls'], lid & 0x1fff]))
     return result('shape_link_codes', not bad, st, ['wrong (level, parcel, class, link, shape code, graph code): %r' % bad[:5]])
+
+
+INSIDE_UNITS = 34     # rd_build marks up to 30 units; the rest is rounding
+
+
+def check_junction_marks(L1, L2, SH1):
+    """The mark on a link inside a junction, shape word 3 bits 11-9 = 1. A level-2 link has the
+    field of every level-1 link under it (factory: 35,804 of 35,804 on QY8 B30R070R, 14,956 of
+    14,956 on QY7 B58R048R). And the writer sets it only on a short link that joins two
+    one-way roads running in opposite directions. The factory marks more kinds and has the
+    fields 2 and 3 as well, so on a tile with those the second part only counts."""
+    st = collections.Counter()
+    bad = []
+    for pc2, (a, b) in sorted(L2.items()):
+        f2 = {(k, e['other'] & 0x3fff): e['w4'] >> 9 & 7
+              for k, n in enumerate(a['nodes']) for e in n['entries'] if not e['cls'] & 0x8000}
+        for _, k, f, status, _, _, path, _ in expand_l2_links(L1, {pc2: (a, b)}):
+            if status != 'ok' or (k, f) not in f2:
+                continue
+            under = {e['w4'] >> 9 & 7 for (pa, ka), (pb, kb) in zip(path, path[1:]) if pa == pb
+                     for e in L1[pa]['nodes'][ka]['entries'] if not e['cls'] & 0x8000 and e['other'] & 0x3fff == kb}
+            st['2:links walked'] += 1
+            if under - {f2[k, f]}:
+                st['2:field differs from a level-1 link under it'] += 1
+                bad.append((pc2, k, f, f2[k, f], sorted(under)))
+
+    def apart(p, q):
+        return abs((p - q + 180) % 360 - 180)
+    odd = []
+    for pc, pl in SH1.items():
+        try:
+            strings = fa_encode.link_strings(pl)
+        except Exception:
+            continue
+        kx = 1.5 * math.cos(math.radians((pc[0] + 0.5) * 1.25 / 60))
+
+        def head(p, q):
+            return math.degrees(math.atan2(q[2] - p[2], (q[1] - p[1]) * kx))
+        links, at = [], collections.defaultdict(list)
+        for s in strings:
+            pts, k0 = s['pts'], 0
+            for k in range(1, len(pts)):
+                if pts[k][5] is None:
+                    continue
+                seg = pts[k0:k + 1]
+                way = seg[1][4] >> 3                  # 1 runs first to last, 2 last to first
+                if way:
+                    for end, h in ((0, head(seg[0], seg[1])), (-1, head(seg[-2], seg[-1]))):
+                        at[seg[end][1:3]].append((len(links), (h + 180) % 360 if way == 2 else h, (way == 1) == (end == 0)))
+                links.append((s['hdr'][1] >> 9 & 7, seg))
+                k0 = k
+        for n, (field, seg) in enumerate(links):
+            if field != 1:
+                st['1:links of the other junction fields'] += field > 1
+                continue
+            st['1:marked links'] += 1
+
+            def through(p):
+                return [h for m, h, leaves in at[p] if m != n and not leaves
+                        if any(m2 != n and out and apart(h, h2) < 60 for m2, h2, out in at[p])]
+            length = sum(math.hypot((q[1] - p[1]) * kx, q[2] - p[2]) for p, q in zip(seg, seg[1:]))
+            if length <= INSIDE_UNITS and any(apart(ha, hb) > 120 for ha in through(seg[0][1:3]) for hb in through(seg[-1][1:3])):
+                st['1:marked links between opposite one-way roads'] += 1
+            else:
+                odd.append((pc, seg[0][1:3], seg[-1][1:3], round(length)))
+    notes = []
+    if bad:
+        notes.append('level-2 link over another field (parcel, node, far node, field, level-1 fields): %r' % bad[:5])
+    if odd:
+        notes.append('marked and not between opposite one-way roads (parcel, from, to, units): %r' % odd[:5])
+    ours = not st['1:links of the other junction fields']      # we write 1 only
+    return result('junction_marks', not bad and (not ours or 20 * len(odd) <= st['1:marked links']), st, notes)
 
 
 def check_graph_words(L1, L2, lev4, lev5, fmt=None):
@@ -806,7 +890,7 @@ def check_graph_words(L1, L2, lev4, lev5, fmt=None):
 
 
 def check_length_time_units(L1, L2):
-    """Length/time words use a doubling multiplier (1,2,4,32 m; 1,2,4,64 x0.1s -
+    """Length/time words use a doubling multiplier (1,2,4,20 m; 1,2,4,40 x0.1s -
     rd_encode.LENGTH_UNITS/TIME_UNITS, travel-time-encoding memory note), and an L2
     word's value should read back close to the summed L1 path under that table.
     (LEV L4/L5 vs straight-line distance, needs each record's own
@@ -1500,6 +1584,7 @@ def run_all(L1, L2, SH1, lev4, lev5, origin=None, coarse=None, fmt=None, drawn=N
     out.append(check_l2_nflags(L2, fmt))
     out.append(check_roundabouts(L1, L2, SH1, fmt))
     out.append(check_shape_link_codes(L1, L2, SH1, SH2))
+    out.append(check_junction_marks(L1, L2, SH1))
     out.append(check_graph_words(L1, L2, lev4, lev5, fmt))
     out.append(check_upper_link_shapes(L1, L2, SH1))
     out.append(check_l2_nodes_on_l1(L1, L2))
