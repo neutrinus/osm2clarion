@@ -33,6 +33,7 @@ today only the emptied stage dirs keep one out.
 | `roads` | `rd_build.py`: the area's roads into each of its cells, from one `roads.json` so roads meet at cell edges |
 | `coarse` | `lev_add_roads.py`: coarse roads, and the level-2 graph when `coarse_graph` is set |
 | `sec4` | `sec4_write.py` when `[build] sec4` is set: a section-4 record for each parcel with a direction sign or a lane list the `roads` step found (`[build] signposts`), as the factory writes them, then `sec4_check.py`; records `strip` kept stay, and without `sec4` the tile is copied as is |
+| `green` | with `[build] green`: `green_areas.py` reads the OSM woods, heaths and parks and swaps them into layer 3 of the level-1 and level-2 background records of every parcel wholly inside the area's boundary; water, built-up land, railways, labels and the coarse levels (3 to 6) stay the card's |
 | `addr` | with an `[addr]` table: checks the shape index against the finished tile, then `addr/build_addr_country.py` writes the country's street search from the addresses inside the area, or inside `--addr-area` when that names a smaller one |
 | `inter` | with `[build] inter`: `addr/build_inter.py` writes the country's intersection search from the rebuilt roads |
 | `point` | with `[build] point`: `extract_pois.py` reads the OSM facilities, then `addr/build_point.py` writes the country's POI search on the rebuilt tiles |
