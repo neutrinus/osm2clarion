@@ -47,7 +47,7 @@ import cardcopy
 import clarion_profile
 
 GENERATE_STEPS = ['prep', 'cards', 'poi', 'icons', 'addr', 'consent', 'check']
-AREA_STEPS = ['factory', 'osm', 'strip', 'roads', 'coarse', 'sec4', 'green', 'addr', 'inter', 'point', 'ev', 'master',
+AREA_STEPS = ['factory', 'osm', 'strip', 'roads', 'coarse', 'sec4', 'background', 'addr', 'inter', 'point', 'ev', 'master',
               'card', 'check']
 
 
@@ -256,15 +256,17 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             else:
                 shutil.copyfile(tile_roads[cell], dest)
 
-    def green():
-        if not B.get('green'):
-            print('the card keeps its own woods and parks ([build] green is not set)')
+    def background():
+        themes = B.get('background')
+        if not themes:
+            print('the card keeps its own background ([build] background is not set)')
             return
-        areas_file = j('green.pickle')
-        run(tool('green_areas.py'), 'extract', need_osm(), areas_file,
+        areas_file = j('bg.pickle')
+        run(tool('bg_osm.py'), 'extract', need_osm(), areas_file,
             '--relation', ','.join(map(str, A['relations'])))
-        pairs = [os.path.join(outmap, c + '.DAT') for c in cells for _ in (0, 1)]
-        run(tool('green_areas.py'), 'apply', '--profile', prof, areas_file, *pairs)
+        files = [os.path.join(outmap, c + '.DAT') for c in cells] + [lev_out]
+        run(tool('bg_osm.py'), 'apply', '--profile', prof, areas_file, '--themes', themes,
+            *[f for f in files for _ in (0, 1)])
 
     def addr():
         if os.path.isdir(addr_dir):
@@ -416,7 +418,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         print('checked; card renamed to', out)
 
     return [('factory', factory), ('osm', osm_step), ('strip', strip), ('roads', roads_step),
-            ('coarse', coarse), ('sec4', sec4), ('green', green), ('addr', addr), ('inter', inter), ('point', point), ('ev', ev),
+            ('coarse', coarse), ('sec4', sec4), ('background', background), ('addr', addr), ('inter', inter), ('point', point), ('ev', ev),
             ('master', master), ('card', card_step), ('check', check)]
 
 
