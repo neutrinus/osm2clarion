@@ -19,6 +19,7 @@ sec4 = true
 inter = true
 point = true
 poi_genres = "eu2011"   # petrol stations, shops, banks and the like under this card's own codes
+ev = true               # charging stations (Destination > Charging Station); the 2011 card has none in Poland
 
 [source]
 osm = "build/poland.osm.pbf"
