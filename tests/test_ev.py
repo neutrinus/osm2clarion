@@ -108,5 +108,19 @@ class TestFactory(unittest.TestCase):
         self.assertEqual(ev_point.assemble(p, clarion_profile.load('poland').fmt.deflate), d)
 
 
+class TestMapYear(unittest.TestCase):
+    def test_sets_only_the_year(self):
+        import make_mmain
+        d = b'\xff' * 224 + 'DATA VERSION 11/06/27/01'.encode('utf-16-be') + b'\xff' * 8
+        out = make_mmain.map_year(d, 26)
+        self.assertEqual(len(out), len(d))
+        self.assertIn('DATA VERSION 26/06/27/01'.encode('utf-16-be'), bytes(out))
+        self.assertEqual(bytes(out[:224]), d[:224])
+
+    def test_no_stamp(self):
+        import make_mmain
+        with self.assertRaises(SystemExit): make_mmain.map_year(b'\0' * 64, 26)
+
+
 if __name__ == '__main__':
     unittest.main()
