@@ -90,6 +90,8 @@ class LinkCode(unittest.TestCase):
             self.assertTrue(rd_build.inside_piece(3, a, cut) and rd_build.inside_piece(3, cut, b))
             self.assertFalse(rd_build.inside_piece(3, south, a) or rd_build.inside_piece(3, b, north))
             self.assertFalse(rd_build.inside_piece(1, a, cut), 'another way')
+            self.assertTrue(rd_build.inside_piece(3, a, b, [a, b]))
+            self.assertFalse(rd_build.inside_piece(9, a, b, [a, (a[0] + 0.01, a[1]), b]), 'a loop of another way between the same two ends')
         finally:
             rd_build.INSIDE = frozenset(); rd_build.INSIDE_OF.clear()
 
