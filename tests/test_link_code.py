@@ -78,6 +78,21 @@ class LinkCode(unittest.TestCase):
         ways = self.divided(); ways[1]['name'] = 'Sæbraut'
         self.assertFalse(rd_build.inside_links(ways, kind), 'two roads, not one')
 
+    def test_a_marked_link_cut_by_a_parcel_line_keeps_the_mark_on_both_parts(self):
+        kind = lambda hw: {'primary': 4, 'tertiary': 7, 'service': 9}[hw]
+        ways = self.divided()
+        rd_build.INSIDE = rd_build.inside_links(ways, kind)
+        try:
+            a, b = (tuple(p) for p in ways[2]['nodes'][1:3])
+            cut = (a[0], (a[1] + b[1]) / 2)                      # where a parcel line cuts the link
+            south, north = tuple(ways[2]['nodes'][0]), tuple(ways[2]['nodes'][3])
+            self.assertTrue(rd_build.inside_piece(3, a, b))
+            self.assertTrue(rd_build.inside_piece(3, a, cut) and rd_build.inside_piece(3, cut, b))
+            self.assertFalse(rd_build.inside_piece(3, south, a) or rd_build.inside_piece(3, b, north))
+            self.assertFalse(rd_build.inside_piece(1, a, cut), 'another way')
+        finally:
+            rd_build.INSIDE = frozenset(); rd_build.INSIDE_OF.clear()
+
     def test_a_shape_ends_where_the_junction_mark_changes(self):
         def l(a, b, inside): return (a, b, 60.0, 1, None, 'tertiary', None, None, [], 0, 0, None, inside)
         A, B, C, D = (10, 10), (20, 10), (30, 10), (40, 10)

@@ -326,7 +326,7 @@ def build_graphs(ways, cell, level=1, chain=True, force=frozenset(), only=None):
                 P['links'].append((piece[0][0], piece[-1][0], max(1.0, length(piece)), wy['id'], wy.get('name'),
                                    wy['hw'], wy.get('ref'), wy.get('maxspeed'), [k for k, _ in piece[1:-1]], rid,
                                    wy.get('dir', 0), wy.get('junction'),
-                                   frozenset((tuple(piece[0][1]), tuple(piece[-1][1]))) in INSIDE))
+                                   inside_piece(wy['id'], tuple(piece[0][1]), tuple(piece[-1][1]))))
         if chain: P['links'] = chain_links(P['links'])
         P['links'] = layer_order(P['links'], level)
     for pc, P in parcels.items():
@@ -413,6 +413,7 @@ def slip_ways(ways):
                      or w['dir'] != 0 and length[find(w['id'])] >= SLIP_METRES)
 
 INSIDE = frozenset()
+INSIDE_OF = collections.defaultdict(list)    # way id -> the points of each of its marked links
 INSIDE_METRES = 34    # 30 parcel units; past that the factory's share of marked links falls under 2 in 3
 INSIDE_CLASS = 8      # service roads (class 9) are left out: the factory marks 2 in 3 of those
 
@@ -422,6 +423,7 @@ def inside_links(ways, kind=lambda hw: fa_encode.layer_class(hw, 1)[1]):
     runs through, the two in opposite directions, and the link crosses them. Factory links of
     that shape carry the mark (or the turning-link value the unit reads the same way) on 20,962
     of 21,129 in Germany, 3,046 of 3,078 in the UK and 1,628 of 1,652 in Finland."""
+    INSIDE_OF.clear()
     count = collections.Counter()
     for w in ways:
         for p in {tuple(p) for p in w['nodes']}: count[p] += 1
@@ -459,7 +461,19 @@ def inside_links(ways, kind=lambda hw: fa_encode.layer_class(hw, 1)[1]):
         if any(apart(ha, hb) > 140 and na & nb and 30 < apart(ha, own) < 150
                for ha, na in through(pts[0], n) for hb, nb in through(pts[-1], n)):
             marked.add(frozenset((pts[0], pts[-1])))
+            INSIDE_OF[w.get('id')].append(list(pts))
     return frozenset(marked)
+
+
+def inside_piece(way_id, a, b):
+    """Whether the piece a-b of a way is a marked link or a part of one: a marked link that a
+    parcel line cuts is two links at level 1 and one at level 2, and both carry the mark."""
+    if frozenset((a, b)) in INSIDE: return True
+    for pts in INSIDE_OF.get(way_id, ()):
+        # every point of the link: one that dips over a parcel line and back has pieces outside the box of its ends
+        lo = (min(p[0] for p in pts) - 1e-7, min(p[1] for p in pts) - 1e-7); hi = (max(p[0] for p in pts) + 1e-7, max(p[1] for p in pts) + 1e-7)
+        if a != b and all(lo[0] <= c[0] <= hi[0] and lo[1] <= c[1] <= hi[1] for c in (a, b)): return True
+    return False
 
 JOINED = {}       # way id -> the id of the level-2 way it was joined into (join_ways)
 
@@ -812,8 +826,11 @@ def bridge_dropped(l2_parcels, parcels, l2_hw, out, against, stats):
         if not free: continue
         for l, lid in zip(P2['links'], link_ids(P2['links'], 2)):
             cls = fa_encode.layer_class(l[5], 2)[1]; own = on.get((cls, lid))
-            if not own: continue
-            for end in (0, 1):
+            # a link none of whose level-1 links is of its way (two ways drawn over each other, each
+            # level keeping another of them) is named by the free links that join its two ends
+            if not own: own = {tuple(P2['nodes'][l[1]]['geo'])}; ends = (0,)
+            else: ends = (0, 1)
+            for end in ends:
                 g = tuple(P2['nodes'][l[end]]['geo'])
                 if g in own: continue
                 paths = [(g, [])]; seen = {g}; hit = None
@@ -1540,6 +1557,7 @@ def main():
     for r in turns:
         if tuple(r['via']) in moved: r['via'] = moved[tuple(r['via'])]
     INSIDE = frozenset(frozenset(tuple(moved.get(p, p)) for p in pair) for pair in INSIDE)
+    for links in INSIDE_OF.values(): links[:] = [pts + [tuple(moved[p]) for p in pts if p in moved] for pts in links]
     ends = frozenset(p for pair in INSIDE for p in pair)     # level-2 nodes: a level-2 link has one mark along its length
     ways2 = [dict(w) for w in ways if w['hw'] in l2]
     pinned = pin_crossings(ways2)
