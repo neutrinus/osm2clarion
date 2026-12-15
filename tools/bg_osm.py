@@ -308,6 +308,7 @@ def classify_way(tags):
 
 def extract(argv):
     import osmium
+    import osmium.filter
     import osmium.geom
     from shapely import wkb
     from shapely.geometry import Point
@@ -384,7 +385,11 @@ def extract(argv):
             for kind in kinds:
                 keep(kind, g, tags)
 
-    H().apply_file(src, locations=True, idx='flex_mem')
+    # nothing the handler keeps is without one of these keys: an untagged node, a building or
+    # an unnamed street never reaches Python (9 in 10 objects of an extract)
+    keys = ({'name', 'railway', 'waterway', 'aeroway', 'boundary'}
+            | {key for key, _values, _kind in (*AREA_RULES, *ALSO, *POI_RULES)})
+    H().apply_file(src, locations=True, idx='flex_mem', filters=[osmium.filter.KeyFilter(*sorted(keys))])
     edge = boundary(rel, inside, src)
     near = edge.simplify(0.01).buffer(0.06)          # the outline in full detail takes very long to buffer
     for kind, ls in border_lines({k: [p for p in v if p.intersects(near)] for k, v in admin.items()}, edge, levels).items():
