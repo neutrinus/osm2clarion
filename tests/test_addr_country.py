@@ -709,6 +709,7 @@ class Colon(unittest.TestCase):
             addr_resolve.shape_index.shapes_of = labelled("1=KAARLE IX'N KATU")
             self.assertEqual(addr_resolve.resolve(card, rec, 'KAARLE IX:N KATU')[1], [])
             addr_resolve.shape_index.shapes_of = labelled('1=KAARLE IX:N KATU')
+            card.parsed = {}        # the card keeps what it parsed
             self.assertIn('shape label', addr_resolve.resolve(card, rec, 'KAARLE IX:N KATU')[1][0])
         finally:
             addr_resolve.shape_index.shapes_of = old
