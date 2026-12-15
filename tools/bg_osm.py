@@ -1092,9 +1092,10 @@ _AHEAD = None     # (areas, parcels) of the file in hand, for the processes draw
 
 
 def _draw(i):
+    assert _AHEAD is not None
     areas, parcels = _AHEAD
-    level, geo, plain = parcels[i]
-    return redraw(areas, plain, level, *geo, new_stats(), draw_only=True)
+    level, (lon0, lat0, w, h), plain = parcels[i]
+    return redraw(areas, plain, level, lon0, lat0, w, h, new_stats(), draw_only=True)
 
 
 def drawn_ahead(areas, parcels, jobs):

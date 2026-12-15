@@ -94,7 +94,7 @@ def run_many(cmds, jobs, gb=None):
         return '\n$ ' + ' '.join(shown) + '\n' + r.stdout, r.returncode, cmd
     need = list(gb) if gb else [0] * len(cmds)
     room = free_gb() if gb else None
-    done = [None] * len(cmds)
+    done: dict[int, tuple[str, int, list[str]]] = {}
     lock = threading.Condition()
     busy = {}       # index -> GB
     def work(i):
@@ -109,9 +109,9 @@ def run_many(cmds, jobs, gb=None):
             busy[i] = need[i]
         t = threading.Thread(target=work, args=(i,)); t.start(); threads.append(t)
     for t in threads: t.join()
-    for out, _rc, _cmd in done: print(out, end='', flush=True)
-    for _out, rc, cmd in done:
-        if rc: raise subprocess.CalledProcessError(rc, cmd)
+    for i in range(len(cmds)): print(done[i][0], end='', flush=True)
+    for i in range(len(cmds)):
+        if done[i][1]: raise subprocess.CalledProcessError(done[i][1], done[i][2])
 
 
 def free_gb():

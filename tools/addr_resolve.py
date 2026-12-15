@@ -106,7 +106,8 @@ def parcel_shapes(card, tile, code, rec):
     key = (tile, code)
     got = cache.pop(key, None)
     if got is None:
-        _, unit, shapes = shape_index.shapes_of(*rec, card.codec[tile])
+        plain, bg = rec
+        _, unit, shapes = shape_index.shapes_of(plain, bg, card.codec[tile])
         got = (unit, shapes)
         if len(cache) >= PARSED: del cache[next(iter(cache))]
     cache[key] = got
