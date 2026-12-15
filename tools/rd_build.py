@@ -461,6 +461,27 @@ def slip_ways(ways):
     return frozenset(w['id'] for w in links if w['hw'] == 'motorway_link'
                      or w['dir'] != 0 and length[find(w['id'])] >= SLIP_METRES)
 
+def carriageway_links(ways):
+    """Give a motorway_link that is the road itself its road's class and number, and return the
+    ids. Where a divided motorway narrows to one two-way road, OSM ends one carriageway at a
+    short link onto the other: the link touches that motorway only, which reads as a loop back
+    onto it (ramp_kinds), a level-1 road, and level 2 and the levels above then end with the
+    carriageway. Such a link has, at one end, nothing but the end of one motorway way."""
+    at = collections.defaultdict(list)
+    for w in ways:
+        for p in {tuple(p) for p in w['nodes']}: at[p].append(w)
+    found = set()
+    for w in ways:
+        if w['hw'] != 'motorway_link' or w['nodes'][0] == w['nodes'][-1]: continue
+        ends = [[v for v in at[tuple(p)] if v is not w] for p in (w['nodes'][0], w['nodes'][-1])]
+        if any(v['hw'] != 'motorway' for vs in ends for v in vs): continue
+        if any(v['hw'] != 'motorway' for p in w['nodes'][1:-1] for v in at[tuple(p)] if v is not w): continue
+        for p, vs in zip((w['nodes'][0], w['nodes'][-1]), ends):
+            if len(vs) == 1 and tuple(p) in (tuple(vs[0]['nodes'][0]), tuple(vs[0]['nodes'][-1])):
+                w['hw'] = 'motorway'; w['ref'] = vs[0].get('ref'); found.add(w['id'])
+                break
+    return found
+
 def ramp_kinds(ways, slips):
     """{way id: kind} for the ways whose class is not their road's (fa_encode.RAMPS). A
     motorway_link whose connector touches motorways only is a loop back onto the one road, or
@@ -741,7 +762,8 @@ def inside_piece(a, b, wy):
     _, ends, runs = _RUNS
     hit = runs.get(id(wy))
     if hit is None or hit[0] is not wy:
-        pts = [tuple(p) for p in wy['nodes']]
+        # level 2 thins a way's points and a cut can fall on one it dropped (dropped_point)
+        pts = [tuple(p) for p in wy.get('full', wy['nodes'])]
         at = [i for i, p in enumerate(pts) if p in ends]
         # a longer way round between the two points is another road
         found = [(i, j) for n, i in enumerate(at) for j in at[n + 1:] if frozenset((pts[i], pts[j])) in INSIDE
@@ -1679,6 +1701,8 @@ def main():
         raise SystemExit('no road set: set source.roads in the profile or pass roads.json')
     ways = [w for w in json.load(open(rpath)) if w['hw'] not in skip]
     derive_dir(ways)
+    ends = carriageway_links(ways)
+    if ends: report.append(f'motorway links that are the end of a carriageway: {len(ends)}')
     for w in ways: w['hw'] = fa_encode.road_kind(w['hw'], w.get('ref'))
     global SLIP_WAYS
     SLIP_WAYS = slip_ways(ways)   # before simplify, on the lengths OSM has
