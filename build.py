@@ -81,6 +81,36 @@ def run(*args, env=None):
     subprocess.run(cmd, check=True, env=env)
 
 
+def run_many(cmds, jobs):
+    """Run commands side by side, `jobs` at a time, each one's output printed whole and in the
+    order given. The first that fails stops the build once the ones running have ended."""
+    import concurrent.futures
+    def one(args):
+        cmd = [str(a) for a in args]
+        if cmd[0].endswith('.py'): cmd.insert(0, sys.executable)
+        shown = ['python3' if c == sys.executable else os.path.relpath(c, HERE) if c.startswith(HERE) else c for c in cmd]
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return '\n$ ' + ' '.join(shown) + '\n' + r.stdout, r.returncode, cmd
+    with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
+        done = list(pool.map(one, cmds))
+    for out, _rc, _cmd in done: print(out, end='', flush=True)
+    for _out, rc, cmd in done:
+        if rc: raise subprocess.CalledProcessError(rc, cmd)
+
+
+def jobs_for(B, n, gb):
+    """How many of n processes of about `gb` GB each to run at once: [build] jobs, else what the
+    cores and the free memory allow."""
+    if B.get('jobs') is not None: return max(1, int(B['jobs']))
+    free = None
+    try:
+        with open('/proc/meminfo') as f:
+            free = next(int(l.split()[1]) for l in f if l.startswith('MemAvailable:')) / 1e6
+    except (OSError, StopIteration):
+        pass
+    return max(1, min(n, os.cpu_count() or 1, int(free // gb) if free is not None else 1))
+
+
 def tool(name):
     return os.path.join(TOOLS, name)
 
@@ -259,11 +289,16 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         args = ['--keep-names'] * bool(B.get('keep_names')) + ['--upper-names'] * bool(B.get('upper_names'))
         if B.get('turn_restrictions'): args += ['--turn-restrictions', turns]
         if B.get('coarse_graph'): args += ['--coarse-words']   # the coarse step fills them
-        for cell in cells:     # one roads.json for all cells, so the edge nodes of neighbours meet
-            run(tool('rd_build.py'), '--profile', prof, *args,
-                *(['--shape-index', shapes[cell]] if has_addr else []),
-                *(['--signposts', signs[cell]] if B.get('signposts') else []),
-                tile_src[cell], tile_roads[cell], cell, roads)
+        # one roads.json for all cells, so the edge nodes of neighbours meet. What needs every
+        # way of it is worked out once; each cell then reads its own ways, the cells side by side
+        run(tool('rd_build.py'), '--profile', prof, *args, '--split', work, ','.join(cells), roads)
+        near = {c: j(c + '.ways.json') for c in cells}
+        run_many([(tool('rd_build.py'), '--profile', prof, *args,
+                   *(['--shape-index', shapes[cell]] if has_addr else []),
+                   *(['--signposts', signs[cell]] if B.get('signposts') else []),
+                   tile_src[cell], tile_roads[cell], cell, near[cell]) for cell in cells],
+                 jobs_for(B, len(cells), 6))     # a dense cell (eastern Poland, 760,000 ways) peaks at 5.9 GB
+        for c in cells: os.remove(near[c])
 
     def coarse():
         # With the graph on, this also writes hierarchy flags into the roads tile.
