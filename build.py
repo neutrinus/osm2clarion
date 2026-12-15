@@ -347,6 +347,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             run(tool('bg_osm.py'), *extract)
             with open(stamp_file, 'w') as f: f.write(stamp)
         run(tool('bg_osm.py'), 'apply', '--profile', prof, areas_file, '--themes', themes,
+            '--jobs', jobs_for(B, os.cpu_count() or 1, 4),      # each process holds the shapes: 3 GB for Poland
             *[f for src, dest, _step in pairs for f in (src, dest)])
 
     def addr():

@@ -136,6 +136,15 @@ class TestWholeFile(unittest.TestCase):
         import clarion_tile
         self.assertEqual(clarion_tile.write_tile(clarion_tile.read_tile(out)), out)
 
+    def test_drawing_ahead_in_two_processes_gives_the_same_file(self):
+        lon0, lat0, w, h = self.geo[4]
+        def areas(): return areas_of(self, [self.wood(4), self.wood(5)], inside=box(lon0 - 1, lat0 - 1, lon0 + 1, lat0 + 1))
+        one, st1 = bg_osm.apply_file(areas(), self.d, self.fmt)
+        two, st2 = bg_osm.apply_file(areas(), self.d, self.fmt, jobs=2)
+        self.assertEqual(st1['redrawn'], 2)
+        self.assertEqual(two, one)
+        self.assertEqual(st2, st1)
+
     def test_a_new_name_keeps_clear_of_the_label_the_next_parcel_has(self):
         from shapely.geometry import Point
         lon0, lat0, w, h = self.geo[5]
