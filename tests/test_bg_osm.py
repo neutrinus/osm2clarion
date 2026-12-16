@@ -542,5 +542,46 @@ class TestBorders(unittest.TestCase):
         self.assertNotIn('adm8', got)
 
 
+class TestBuildStep(unittest.TestCase):
+    """The background step reads the extract once for the same extract, request and tool."""
+
+    def test_a_repeated_step_reads_the_extract_once(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import build
+        import clarion_profile
+        P = clarion_profile.load('finland')
+        P.build['background'] = 'green'
+        with tempfile.TemporaryDirectory() as d:
+            osm = os.path.join(d, 'x.osm.pbf')
+            Path(osm).write_bytes(b'osm')
+            plan = dict(build.area_steps(P, P.path, '/b.img', os.path.join(d, 'o.img'), d, 'jyvaskyla', osm))
+            os.makedirs(os.path.join(d, 'MAPAL001'))
+            for c in P.areas['jyvaskyla']['cells']:
+                Path(d, c + '.sec4.DAT').write_bytes(b'tile')
+            Path(d, 'LEV3456R.roads.DAT').write_bytes(b'lev')
+            seen = []
+
+            def run(*args, **_kw):
+                seen.append(args[1])
+                if args[1] == 'extract':
+                    Path(args[3]).write_bytes(b'shapes')
+            with mock.patch.object(build, 'run', run):
+                plan['background']()
+                plan['background']()
+                self.assertEqual(seen, ['extract', 'apply', 'apply'])
+                # another request of the extract reads it again
+                P.build['background_admin'] = '4,6'
+                plan['background']()
+                self.assertEqual(seen[3:], ['extract', 'apply'])
+                # and so does another extract
+                Path(osm).write_bytes(b'osm of another day')
+                plan['background']()
+                self.assertEqual(seen[5:], ['extract', 'apply'])
+                # a shapes file with no stamp beside it (an interrupted extract) is not trusted
+                os.remove(os.path.join(d, 'bg.pickle.stamp'))
+                plan['background']()
+                self.assertEqual(seen[7:], ['extract', 'apply'])
+
+
 if __name__ == '__main__':
     unittest.main()

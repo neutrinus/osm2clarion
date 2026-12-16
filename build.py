@@ -374,7 +374,10 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         with open(tool('bg_osm.py'), 'rb') as f:
             stamp = json.dumps([extract, st.st_size, st.st_mtime_ns, hashlib.sha1(f.read()).hexdigest()])
         stamp_file = areas_file + '.stamp'
-        if os.path.exists(areas_file) and os.path.exists(stamp_file) and open(stamp_file).read() == stamp:
+        had = None
+        if os.path.exists(areas_file) and os.path.exists(stamp_file):
+            with open(stamp_file) as f: had = f.read()
+        if had == stamp:
             print('the background shapes of this extract are in %s already' % areas_file)
         else:
             if os.path.exists(stamp_file): os.remove(stamp_file)
