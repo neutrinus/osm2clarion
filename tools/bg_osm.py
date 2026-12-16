@@ -961,6 +961,8 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
         return (*draw(1.0), Failures.count - before)
     scale = 1.0
     while True:
+        names_added = icons_added = 0
+        placed, nplaced = None, 0
         if drawn is not None and scale == 1.0:
             layers, nin, nout, failed = drawn
             Failures.count += failed
@@ -977,11 +979,14 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                 have = {e[5].rstrip(b'\0') for e in got[0] if e[0] != ROAD_LABEL}
                 lakes = {lake_key(e[5].rstrip(b'\0')) for e in got[0] if e[0] != ROAD_LABEL and e[0] & 0xff == LAKE_LABEL}
                 taken = [label_box(e[2], e[3], e[5].rstrip(b'\0'), e[4]) for e in got[0] if e[0] != ROAD_LABEL]
+                key = (level, round(lon0 / w), round(lat0 / h))
+                placed = areas.placed.setdefault(key, [])
+                nplaced = len(placed)
                 labels, icons = new_labels(areas, level, rect, land, lon0, lat0, w, h, have, lakes, taken)
                 added = add_names(sec, labels) if labels else None
                 if added is not None:
                     new_rec['sections'] = dict(rec['sections'], names=added)
-                    st['names_added'] += len(labels)
+                    names_added = len(labels)
                 drop = not have and level <= 2
                 if icons or (drop and ICON_LAYER in layers):
                     from shapely.geometry import Point
@@ -996,18 +1001,23 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                         else:
                             layers.pop(ICON_LAYER, None)
                         new_rec['layers'] = layers
-                        st['icons_added'] += len(icons)
+                        icons_added = len(icons)
         if not new_rec['nlayers'] and layers:
             new_rec['nlayers'] = NLAYERS       # a parcel of bare land: the record had no layer table
         new = build_whole(new_rec, fix)
         # a record the card already has above the limit may stay as large as it was
         if len(new) <= max(MAX_PLAIN, len(plain)):
             break
+        # A retry starts from the original record, without these names or icons.
+        if placed is not None:
+            del placed[nplaced:]
         if nout == 0:
             # nothing of ours is left to thin and what must stay is still too much
             st['kept_big'] += 1
             return None
         scale *= 2; st['thinned'] += 1
+    st['names_added'] += names_added
+    st['icons_added'] += icons_added
     st['redrawn' if whole else 'mixed'] += 1
     st['shapes_in'] += nin; st['shapes_out'] += nout
     new = join_extra(new, extra)

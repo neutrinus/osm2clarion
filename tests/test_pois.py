@@ -70,6 +70,32 @@ def km(a, b):
     return math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 111.2 * math.cos(math.radians(a[0])))
 
 
+class TestTailTableEnd(unittest.TestCase):
+    """A frame's block table is read to its own end, whatever lies behind it."""
+
+    def frame(self, nblocks):
+        recs = [struct.pack('>HH', 2, i) for i in range(nblocks)]
+        cmp_, tail, blocks = point_io._pack_frame(recs, 1)
+        return recs, cmp_, tail
+
+    def read(self, nblocks, behind):
+        recs, cmp_, tail = self.frame(nblocks)
+        got, blocks, per = point_io._read_frame(cmp_ + tail + behind, 0, len(cmp_))
+        self.assertEqual(got, recs)
+        self.assertEqual(len(blocks), nblocks)
+
+    def test_a_table_of_512_bytes_with_the_next_table_right_behind_it(self):
+        self.assertEqual(len(self.frame(42)[2]), 512)
+        self.read(42, self.frame(3)[2])
+
+    def test_a_table_at_the_end_of_the_file(self):
+        self.read(42, b'')
+
+    def test_padding_behind_the_table(self):
+        self.read(41, bytes(12))
+        self.read(0, bytes(12))
+
+
 class TestFormatCheck(unittest.TestCase):
     """point_io.Point reads the X08-03 layout only."""
 
@@ -405,6 +431,41 @@ class TestPoiPoint(unittest.TestCase):
         self.assertEqual(keys('GARÐABÆR (ÁLFTANES)'), ['GARDABAR ALFTANES', 'ALFTANES'], 'as the factory keys TARNÓW (GMINA)')
         self.assertEqual(keys('ADRIANO & CO'), ['ADRIANO & CO', 'CO'])
         self.assertEqual(keys('Daddi’s Pizza'), ["DADDI'S PIZZA", 'PIZZA'])
+
+
+class TestOrphanLadder(unittest.TestCase):
+    """A POI moved to the nearest town moves in the category search too."""
+
+    def test_the_category_records_take_the_new_ladder(self):
+        import contextlib, io
+        import shapely
+        from shapely.geometry import box
+        import build_poicap
+        for name, mod in (('point_io', point_io), ('cb', clarion_bg)):
+            self.addCleanup(setattr, build_poicap, name, getattr(build_poicap, name, None))
+            setattr(build_poicap, name, mod)
+        munis = {'Reykjavíkurborg': box(-22.1, 64.0, -21.6, 64.3), 'Akureyrarbær': box(-18.3, 65.6, -18.0, 65.75),
+                 'Hörgársveit': box(-18.6, 65.76, -18.0, 65.95)}     # no settlement point of its own
+        for g in munis.values():
+            shapely.prepare(g)
+        pois = [dict(name='Hótel Hjalteyri', cat=5, sub=3500, lat=65.85, lon=-18.19, muni='Hörgársveit')]
+        with contextlib.redirect_stdout(io.StringIO()):
+            merged, _ = poi_point.merge(TestPoiPoint.base_file(TestPoiPoint()), pois, TestPoiPoint.FOLD,
+                                        municipalities=list(munis.items()), allow_placeholder_refs=True,
+                                        allow_missing_ladder=True)
+            final = build_poicap.fix_orphan_ladders(merged, munis, pois)
+        p = point_io.Point(final)
+        hotel = len(p.names) - 1
+        akureyri = (0, 3, 0)
+        self.assertEqual(tuple(point_io.parse_name_record(p.names[hotel])['levels'][:3]), akureyri)
+        for slot in (278, 279):
+            runs = point_io.category_table(final, slot)
+            self.assertTrue(runs, slot)
+            for e in runs:
+                recs = [point_io.parse_data_record(final[e['rec_at'] + 40 * i:e['rec_at'] + 40 * i + 40]) for i in range(e['nrec'])]
+                mine = [r for r in recs if r['name_idx'] == hotel]
+                self.assertTrue(mine, slot)
+                self.assertEqual({tuple(r['levels'][:3]) for r in mine}, {akureyri}, slot)
 
 
 class TestNonLatinKeys(unittest.TestCase):
@@ -877,6 +938,24 @@ class TestDedupe(unittest.TestCase):
         self.assertEqual(extract_pois.clean_name('​Svarta Fjaran'), 'Svarta Fjaran')
         self.assertEqual(extract_pois.clean_name('Guesthouse 1×6'), 'Guesthouse 1x6')
         self.assertEqual(extract_pois.clean_name('Iceland´s Guesthouse'), "Iceland's Guesthouse")
+
+
+class TestDealerStreet(unittest.TestCase):
+    """point_add.py finds the dealer's street through addre_io, by its whole name."""
+
+    def names(self):
+        # ADDRE names are in key order, so BARMAHLÍÐ comes before HLÍÐ
+        return [addre_io.name_record('BARMAHLÍÐ', 0xb01f, 0xc30d, (0, 0, 1), refs=((2, 0x40, 10), (3, 0x40, 20))),
+                addre_io.name_record('HLÍÐ', 0xb01f, 0xc30d, (0, 0, 1), refs=((2, 0x40, 300), (3, 0x40, 320)))]
+
+    def test_a_street_that_ends_like_it_is_not_taken(self):
+        rec = addre_io.street_name_record(self.names(), 'HLÍÐ')
+        self.assertEqual(addre_io.parse_name_record(rec)['refs'], [(2, 0x40, 300), (3, 0x40, 320)])
+
+    def test_a_street_that_is_not_there_is_named(self):
+        with self.assertRaises(SystemExit) as e:
+            addre_io.street_name_record(self.names(), 'MAHLÍÐ')
+        self.assertIn('MAHLÍÐ', str(e.exception))
 
 
 class TestAddPoint(unittest.TestCase):
