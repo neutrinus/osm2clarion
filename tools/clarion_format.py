@@ -78,28 +78,6 @@ PLAIN = {'Đ': 'D', 'đ': 'd', 'Ħ': 'H', 'ħ': 'h', 'ı': 'i', 'Ŧ': 'T', 'ŧ':
          'ẞ': 'SS', 'Ŋ': 'N', 'ŋ': 'n', 'ĸ': 'k', 'Ŀ': 'L', 'ŀ': 'l'}
 
 
-# Letters with a stroke or a ligature have no accent to drop (NFKD leaves them whole): a
-# Latin-1 card spells GENERAŁA as GENERA?A. With PLAIN_LETTERS set they take the letters of
-# PLAIN; unset, text() is as it always was. A profile's [build] plain_letters sets it when the
-# profile is loaded (plain_letters()), and through O2C_PLAIN_LETTERS in the tools build.py
-# then runs, also those that read a format off a file and never see the profile.
-PLAIN_ENV = 'O2C_PLAIN_LETTERS'
-PLAIN_LETTERS = os.environ.get(PLAIN_ENV) == '1'
-
-
-def plain_letters(on):
-    global PLAIN_LETTERS
-    PLAIN_LETTERS = bool(on)
-    if on:
-        os.environ[PLAIN_ENV] = '1'
-    else:
-        os.environ.pop(PLAIN_ENV, None)
-
-
-PLAIN = {'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'Ħ': 'H', 'ħ': 'h', 'ı': 'i', 'Œ': 'OE', 'œ': 'oe', 'Ŧ': 'T', 'ŧ': 't',
-         'ẞ': 'SS', 'Ŋ': 'N', 'ŋ': 'n', 'ĸ': 'k', 'Ŀ': 'L', 'ŀ': 'l'}
-
-
 class Format:
     def __init__(self, name, unit, ident, consts, zero, table_fill, sect_slots, levels, zmagic, wbits, pad, x_base,
                  codec, shape_w19, ends_by_link, shape_w3=0x0004, shape_w5=0x8004, twoway=0x1000,
