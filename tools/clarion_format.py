@@ -83,14 +83,13 @@ PLAIN = {'Ħ': 'H', 'ħ': 'h', 'ı': 'i', 'Ŧ': 'T', 'ŧ': 't',
 
 
 # Map-label letters drawn from the unit's own map font. The QY7 map font (FDL
-# dig_pfont_ucs_iso88591_hei_wx in ROM A, index entry i = code point i + 0x20) carries
-# Latin Extended-A, but a QY7 tile spells names in Latin-1. A card whose font index points
-# these Latin-1 symbol slots at the Polish capitals (the OSM2Leaf tool font_slots.py)
-# draws them; `[build] map_letters = "pl"` writes map labels with those slots.
+# dig_pfont_ucs_iso88591_hei_wx in ROM A) carries Latin Extended-A, but a QY7 tile spells
+# names in Latin-1. A card whose font has the Polish capitals copied into these Latin-1
+# symbol slots (the OSM2Leaf tool map_font.py) draws them; `[build] map_letters = "pl"` writes map labels with those slots.
 # O2C_MAP_LETTERS passes the option to tools that read a format from a file.
 MAP_LETTERS_ENV = 'O2C_MAP_LETTERS'
-MAP_SLOTS = {'pl': {'Ł': '\xa3', 'Ą': '\xbd', 'Ć': '\xa6', 'Ś': '\xbc', 'Ę': '\xa8',
-                    'Ń': '\xbe', 'Ź': '\xa7', 'Ż': '\xaf', 'Ó': '\xd3'}}
+MAP_SLOTS = {'pl': {'Ł': '\xa3', 'Ą': '\xa4', 'Ć': '\xa2', 'Ś': '\xbc', 'Ę': '\xa9',
+                    'Ń': '\xa5', 'Ź': '\xb1', 'Ż': '\xb0', 'Ó': '\xd3'}}
 MAP_LETTERS = MAP_SLOTS.get(os.environ.get(MAP_LETTERS_ENV, ''), {})
 
 
