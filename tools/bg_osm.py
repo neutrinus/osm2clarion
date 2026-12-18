@@ -62,6 +62,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 POLY, LINE = 0x80, 0x40
 
 
+import clarion_format  # noqa: E402
 from clarion_bg import Group, Record, Shape, Sub  # noqa: E402
 
 
@@ -611,8 +612,11 @@ def fold(text):
     """A name as the 2011 card writes its Polish names: upper case, letters without their
     marks (JOZEFA PILSUDSKIEGO), anything else outside ASCII dropped."""
     import unicodedata
-    t = unicodedata.normalize('NFKD', text.upper().replace('\u0141', 'L').replace('\u00df', 'SS'))
-    return ''.join(c for c in t if ' ' <= c < '\x7f').strip().encode('ascii')
+    slots = set(clarion_format.MAP_LETTERS.values())
+    t = clarion_format.slot_letters(text.upper())
+    t = ''.join(c if c in slots else unicodedata.normalize('NFKD', c) for c in
+                t.replace('\u0141', 'L').replace('\u00df', 'SS'))
+    return ''.join(c for c in t if ' ' <= c < '\x7f' or c in slots).strip().encode('latin-1')
 
 
 def read_names(sec):
