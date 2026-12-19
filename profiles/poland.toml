@@ -36,7 +36,10 @@ map_icons = true        # restaurant, hotel, hospital and rest-area icons on the
 # OSM2Leaf tools/landmark_kinds.py, then always), 900-1099 restaurant, 3500-3699 hotel. The
 # card's BICON needs a PNG under each code: OSM2Leaf skins/green-grid/chain-badges/bicon-pl.txt.
 # No parcel lockers: they would be on the map all the time (Marek 2026-12-19).
-fuel = true             # petrol stations (generic 0x190) with the fuel range
+# Generic icons besides the chains: ordinary restaurants and guest houses made the map
+# unreadable (Marek 2026-12-19), so only hotels and motels, hospitals, rest areas and petrol
+# stations (fuel needs the fuel range, see above).
+plain = ["hotel", "hospital", "rest_area", "fuel"]
 chains = [
     { brand = "BP", code = 0x193, amenity = "fuel" },
     { brand = "Shell", code = 0x195, amenity = "fuel" },

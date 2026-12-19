@@ -10,7 +10,8 @@ Navigation > Landmark Icons are drawn (restaurant, hotel, rest area, hospital, c
 petrol stations and shops never are, whatever their code. So a chain outside those kinds
 can show only under a code of one of them, which the profile chooses.
 
-    map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1] [--fuel]
+    map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1]
+        [--plain restaurant,hotel,hospital,rest_area,fuel]
     map_icons.py write icons.json TILEDIR OUTDIR [--format x08-02]
 
 chains.json (or the profile's [icons] chains) is a list of {"brand": ..., "code": ...}: an
@@ -59,31 +60,37 @@ def chain_code(tags, chains):
     return None
 
 
-def classify(tags, chains=(), fuel=False):
-    """(code, rank) of an object's map icon, or None. rank 0 = a chain, 1 = hospital, rest
-    area or hotel, 2 = an ordinary restaurant: the order a full record keeps them in, and only
-    ranks 0 and 1 go on level 2. fuel: petrol stations too (0x190), for a card whose Navi.exe
-    draws the fuel range (OSM2Leaf tools/landmark_kinds.py); the factory never draws it."""
+PLAIN = ('restaurant', 'hotel', 'hospital', 'rest_area')   # generic kinds drawn by default
+
+
+def classify(tags, chains=(), plain=PLAIN):
+    """(code, rank) of an object's map icon, or None. rank 0 = a chain (or a hotel of a chain
+    the card has a logo for), 1 = hospital, rest area, hotel or petrol station, 2 = an ordinary
+    restaurant: the order a full record keeps them in, and only ranks 0 and 1 go on level 2.
+    plain: the generic kinds to draw besides the chains; 'fuel' (0x190) only for a card whose
+    Navi.exe draws the fuel range (OSM2Leaf tools/landmark_kinds.py)."""
     code = chain_code(tags, chains) if chains else None
     if code is not None:
         return code, 0
     a, t = tags.get('amenity'), tags.get('tourism')
-    if a == 'hospital' or tags.get('healthcare') == 'hospital':
-        return HOSPITAL, 1
-    if tags.get('highway') in ('rest_area', 'services'):
-        return REST_AREA, 1
     if t in ('hotel', 'motel', 'guest_house', 'hostel'):
         import extract_pois
         sub = extract_pois.chain_code(tags.get('brand'))     # the card's own hotel chain logos
-        return (sub if sub != extract_pois.CHAIN_OTHERS else HOTEL), 1
+        if sub != extract_pois.CHAIN_OTHERS:
+            return sub, 0
+        return (HOTEL, 1) if 'hotel' in plain and t in ('hotel', 'motel') else None
+    if a == 'hospital' or tags.get('healthcare') == 'hospital':
+        return (HOSPITAL, 1) if 'hospital' in plain else None
+    if tags.get('highway') in ('rest_area', 'services'):
+        return (REST_AREA, 1) if 'rest_area' in plain else None
     if a in ('restaurant', 'fast_food', 'cafe'):
-        return RESTAURANT, 2
-    if a == 'fuel' and fuel:
-        return FUEL, 1
+        return (RESTAURANT, 2) if 'restaurant' in plain else None
+    if a == 'fuel':
+        return (FUEL, 1) if 'fuel' in plain else None
     return None
 
 
-def extract(src, dest, chains=(), bbox=None, fuel=False):
+def extract(src, dest, chains=(), bbox=None, plain=PLAIN):
     import osmium
     import osmium.filter
     import osmium.geom
@@ -94,7 +101,7 @@ def extract(src, dest, chains=(), bbox=None, fuel=False):
     def take(oid, tags, lon, lat):
         if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
             return
-        got = classify(tags, chains, fuel)
+        got = classify(tags, chains, plain)
         if got:
             out.append(dict(id=oid, code=got[0], rank=got[1], lat=round(lat, 7), lon=round(lon, 7)))
 
@@ -105,7 +112,7 @@ def extract(src, dest, chains=(), bbox=None, fuel=False):
 
         def area(self, a):
             tags = {t.k: t.v for t in a.tags}
-            if classify(tags, chains, fuel) is None:
+            if classify(tags, chains, plain) is None:
                 return
             try:
                 c = wkb.loads(bytes.fromhex(fab.create_multipolygon(a))).centroid
@@ -194,11 +201,10 @@ def main(argv):
     bbox = opt('--bbox')
     bbox = [float(v) for v in bbox.split(',')] if bbox else None
     fmt_name = opt('--format', 'x08-02')
-    fuel = '--fuel' in argv
-    if fuel:
-        argv.remove('--fuel')
+    plain = opt('--plain')
+    plain = tuple(k for k in plain.split(',') if k) if plain is not None else PLAIN
     if argv[:1] == ['extract'] and len(argv) == 3:
-        extract(argv[1], argv[2], chains, bbox, fuel)
+        extract(argv[1], argv[2], chains, bbox, plain)
     elif argv[:1] == ['write'] and len(argv) == 4:
         import clarion_format
         report = write_icons_area(json.load(open(argv[1])), argv[2], argv[3], clarion_format.get(fmt_name))

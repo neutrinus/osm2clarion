@@ -27,10 +27,13 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(mi.classify({'amenity': 'hospital'}), (mi.HOSPITAL, 1))
         self.assertEqual(mi.classify({'highway': 'services'}), (mi.REST_AREA, 1))
         self.assertEqual(mi.classify({'tourism': 'hotel'}), (mi.HOTEL, 1))
-        self.assertEqual(mi.classify({'tourism': 'hotel', 'brand': 'Ibis'}), (3550, 1))   # the card's own logo
+        self.assertEqual(mi.classify({'tourism': 'hotel', 'brand': 'Ibis'}), (3550, 0))   # the card's own logo
+        self.assertIsNone(mi.classify({'tourism': 'guest_house'}))
+        self.assertIsNone(mi.classify({'amenity': 'cafe'}, plain=('hotel',)))
+        self.assertEqual(mi.classify({'amenity': 'fast_food', 'brand': "McDonald's"}, CHAINS, plain=()), (0x3c1, 0))
         self.assertEqual(mi.classify({'amenity': 'cafe'}), (mi.RESTAURANT, 2))
         self.assertIsNone(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}))
-        self.assertEqual(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}, fuel=True), (mi.FUEL, 1))
+        self.assertEqual(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}, plain=('fuel',)), (mi.FUEL, 1))
 
     def test_any_value_and_lists(self):
         chains = [{'brand': 'Lidl', 'code': 0x1a6, 'shop': '*'}, {'brand': 'Dino', 'code': 0x1be, 'shop': ['supermarket', 'convenience']}]
