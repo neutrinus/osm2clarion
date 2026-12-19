@@ -541,6 +541,14 @@ class TestBorders(unittest.TestCase):
         self.assertAlmostEqual(sum(l.length for l in got['adm6']), 1.0, delta=0.01)    # the one county line inside a region
         self.assertNotIn('adm8', got)
 
+    def test_no_line_where_the_units_end_inside_the_area(self):
+        # the area reaches out to sea (territorial waters), the regions end at the shore
+        from shapely.geometry import Polygon
+        west = Polygon([(0, 0), (1, 0), (1, 1), (1, 2), (0, 2), (0, 1)])
+        east = Polygon([(1, 0), (2, 0), (2, 2), (1, 2), (1, 1)])
+        got = bg_osm.border_lines({'4': [west, east]}, box(-1, -1, 3, 3))
+        self.assertAlmostEqual(sum(l.length for l in got['adm4']), 2.0, delta=0.01)
+
 
 def _die(i):
     os._exit(9)

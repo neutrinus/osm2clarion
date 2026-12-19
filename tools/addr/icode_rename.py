@@ -17,8 +17,14 @@ A rule is {"old": NAME, "new": NAME} with optional "tier" (1 = the country's fir
 under it, e.g. a voivodeship) and "parent" (the name of the row above). Every language
 frame is searched, so a name the frame spells in its own language (BRESLAU) is left alone.
 
+The city keyboard reads its own copy of the names, ICADMnnn.DAT (nnn as ADDREnnn: the
+country's ordinal + 1): rows of the same form, each list sorted by name. There a name is
+renamed in place only where it fits and the list stays sorted around it; the others are
+reported and left (tier and parent are not checked there).
+
     icode_rename.py ICODE001.DAT OUT.DAT --iso 616 --rules renames.json
-    icode_rename.py CARD.img OUTDIR --iso 616 --rules renames.json    # as the card stores it, plus card.json
+    icode_rename.py ICADM021.DAT OUT.DAT --rules renames.json --icadm
+    icode_rename.py CARD.img OUTDIR --iso 616 --rules renames.json    # both, as the card stores them, plus card.json
 """
 import json
 import os
@@ -129,6 +135,47 @@ def rename(d, iso, rules):
     return bytes(d), done
 
 
+def row_at(d, p):
+    """(rlen in bytes, name field bytes) of a row starting at p, or None where p cannot start one."""
+    if p < 0 or p + 12 > len(d):
+        return None
+    rlen, nlen = struct.unpack_from('>HH', d, p)
+    size, field = (rlen & 0x7fff) * 2, nlen * 2
+    if size < 12 or field > size - 12 or p + size > len(d):
+        return None
+    return size, bytes(d[p + 12:p + 12 + field])
+
+
+def rename_rows(d, rules):
+    """ICADM: every row whose name is a rule's old name, renamed in place where the new name
+    fits its field and keeps it between the rows before and after it. (new bytes, done) with
+    done [(offset, old, new, 'in place' | why not)]."""
+    out = bytearray(d)
+    done = []
+    for rule in rules:
+        old, new = rule['old'].encode('latin-1'), rule['new'].encode('latin-1')
+        i = 0
+        while True:
+            i = d.find(old, i)
+            if i < 0:
+                break
+            p, i = i - 12, i + len(old)
+            row = row_at(d, p)
+            if row is None or row[1].split(b'\0')[0] != old:
+                continue
+            size, field = row
+            if len(new) > len(field):
+                done.append((p, rule['old'], rule['new'], 'too long')); continue
+            nxt = row_at(out, p + size)          # the neighbours as earlier rules left them
+            prev = next((r for k in range(12, 520, 2) if (r := row_at(out, p - k)) and r[0] == k), None)
+            lo, hi = [r[1].split(b'\0')[0] if r else b'' for r in (prev, nxt)]
+            if (lo and lo > new) or (hi and new > hi):
+                done.append((p, rule['old'], rule['new'], 'out of order')); continue
+            out[p + 12:p + 12 + len(field)] = new.ljust(len(field), b'\0')
+            done.append((p, rule['old'], rule['new'], 'in place'))
+    return bytes(out), done
+
+
 def selftest():
     """A two-frame file with one country, two tiers: rename in place and with a move."""
     def chain(rows, parent, deepest=False):
@@ -166,6 +213,14 @@ def selftest():
         assert base + country.roff * 2 >= base + 0x100 and tot * 2 > 0x100            # moved past the old end
         leaves = base + tier1[0].roff * 2
         assert struct.unpack_from('>I', new, chain_end(new, leaves) - 4)[0] == country.roff     # back-link follows
+    def row(name, field=None, flags=0):
+        f = name.ljust(field or len(name) + (len(name) & 1), b'\0')
+        return struct.pack('>HHIHH', flags | (12 + len(f)) // 2, len(f) // 2, 0, 0, 0) + f
+    lst = row(b'STARA DABROWA') + row(b'STARGARD SZCZECINSKI') + row(b'SUCHAN') + row(b'WABRZEZNO (GMINA)', flags=ic.NOSUB)
+    got, done = rename_rows(lst, [{'old': 'STARGARD SZCZECINSKI', 'new': 'STARGARD'},
+                                  {'old': 'WABRZEZNO (GMINA)', 'new': 'RYNSK'}, {'old': 'SUCHAN', 'new': 'SUCHAN DOLNY'}])
+    assert [x[3] for x in done] == ['in place', 'out of order', 'too long'], done
+    assert len(got) == len(lst) and b'STARGARD\0' in got and b'SZCZECINSKI' not in got
     print('icode_rename selftest OK')
     return 0
 
@@ -174,8 +229,15 @@ def main(argv):
     if '--selftest' in argv:
         return selftest()
     src, dest = argv[0], argv[1]
-    iso = int(argv[argv.index('--iso') + 1])
     rules = json.load(open(argv[argv.index('--rules') + 1]))
+    if '--icadm' in argv:
+        new, found = rename_rows(open(src, 'rb').read(), rules)
+        with open(dest, 'wb') as f:
+            f.write(new)
+        for p, old, nm, how in found:
+            print('%#x: %s -> %s (%s)' % (p, old, nm, how))
+        return 0
+    iso = int(argv[argv.index('--iso') + 1])
     if not src.endswith('.img'):
         new, done = rename(open(src, 'rb').read(), iso, rules)
         with open(dest, 'wb') as f:
@@ -183,25 +245,42 @@ def main(argv):
     else:               # a card image: its REFER001/ICODE001.DAT, written to the folder dest as the card stores it
         import card_pack
         import fatread
-        with fatread.Fat32(src) as fs:
+        def read(fs, name):
             try:
-                data, packed = fs.read('/REFER001/ICODE001.DAT'), False
+                return fs.read('/REFER001/' + name), False
             except FileNotFoundError:
-                data, packed = card_pack.unwrap(fs.read('/REFER001/ICODE001.DAT.cmp'), fs.read('/REFER001/ICODE001.DAT.ind')), True
+                return card_pack.unwrap(fs.read('/REFER001/%s.cmp' % name), fs.read('/REFER001/%s.ind' % name)), True
+        with fatread.Fat32(src) as fs:
+            data, packed = read(fs, 'ICODE001.DAT')
+            adm_name = 'ICADM%03d.DAT' % (ic.iso_ordinal(data, iso) + 1)
+            try:
+                adm, adm_packed = read(fs, adm_name)
+            except FileNotFoundError:
+                adm = None
         new, done = rename(data, iso, rules)
         os.makedirs(dest, exist_ok=True)
-        name = 'ICODE001.DAT'
-        with open(os.path.join(dest, name), 'wb') as f:
-            f.write(new)
-        files = {'REFER001/' + name: name}
-        if packed:
-            c, i = card_pack.wrap(new)
-            for x, blob in (('cmp', c), ('ind', i)):
+        files, index = {}, {}
+
+        def put(name, blob, packed):
+            with open(os.path.join(dest, name), 'wb') as f:
+                f.write(blob)
+            index['REFER001:' + name] = len(blob)
+            if not packed:
+                files['REFER001/' + name] = name
+                return
+            for x, part in zip(('cmp', 'ind'), card_pack.wrap(blob)):
                 with open(os.path.join(dest, '%s.%s' % (name, x)), 'wb') as f:
-                    f.write(blob)
-            files = {'REFER001/%s.%s' % (name, x): '%s.%s' % (name, x) for x in ('cmp', 'ind')}
+                    f.write(part)
+                files['REFER001/%s.%s' % (name, x)] = '%s.%s' % (name, x)
+        put('ICODE001.DAT', new, packed)
+        if adm is not None:
+            new_adm, found = rename_rows(adm, rules)
+            for p, old, nm, how in found:
+                print('%s %#x: %s -> %s (%s)' % (adm_name, p, old, nm, how))
+            if new_adm != adm:
+                put(adm_name, new_adm, adm_packed)
         with open(os.path.join(dest, 'card.json'), 'w') as f:
-            json.dump({'files': files, 'index': {'REFER001:' + name: len(new)}}, f, indent=1)
+            json.dump({'files': files, 'index': index}, f, indent=1)
     for lang, tier, old, nm, how in done:
         print('language %d: %s -> %s (%s)' % (lang, old, nm, how))
     missing = [r['old'] for r in rules if not any(x[2] == r['old'] for x in done)]

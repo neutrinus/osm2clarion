@@ -237,8 +237,9 @@ def poi_kind(tags):
     return None
 
 
-def ring_segments(polys):
-    """The segments of the polygons' rings, each once and from its lesser end: an (n, 4) array."""
+def ring_segments(polys, shared=False):
+    """The segments of the polygons' rings, each once and from its lesser end: an (n, 4) array.
+    shared: only those of two rings or more (a border between neighbours, not an outer edge)."""
     import numpy as np
     parts = []
     for g in polys:
@@ -251,7 +252,8 @@ def ring_segments(polys):
                 parts.append(seg)
     if not parts:
         return np.zeros((0, 4))
-    return np.unique(np.vstack(parts), axis=0)
+    seg, n = np.unique(np.vstack(parts), axis=0, return_counts=True)
+    return seg[n > 1] if shared else seg
 
 
 def border_lines(polys, edge, levels=ADMIN):
@@ -268,7 +270,9 @@ def border_lines(polys, edge, levels=ADMIN):
     shapely.prepare(rim)
     row = np.dtype((np.void, 32))
     for level, kind in zip(levels, ADMIN_KINDS):
-        seg = ring_segments(polys.get(level) or [])
+        # shared only: a unit's edge that no neighbour has is the country's own outline or,
+        # Polish regions ending at the shore, the coast (the card draws both itself)
+        seg = ring_segments(polys.get(level) or [], shared=True)
         if not len(seg):
             continue
         new = seg[~np.isin(np.ascontiguousarray(seg).view(row).ravel(), np.ascontiguousarray(above).view(row).ravel())]
@@ -944,6 +948,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
     nothing an earlier record left, and can be given back as `drawn` (apply_file works it out
     for many records at once)."""
     import clarion_bg
+    import shapely
     from shapely.geometry import box, Polygon, LineString
     from shapely.ops import unary_union
     if areas.levels and level not in areas.levels:
@@ -1035,6 +1040,10 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                     if not near:
                         continue
                     g = overlay('intersection', unary_union(near), land)
+                    if kinds[0] in ADMIN_KINDS:
+                        # a region's outer edge is the country's own outline, at sea too (territorial
+                        # waters): the card draws that as its country border, or not at all
+                        g = overlay('difference', g, shapely.clip_by_rect(areas.outline, *rect.bounds).buffer(2 * w / UNITS, 2))
                     if level >= 4:
                         # OSM cuts a river or a border into many ways; joined, a piece is long
                         # enough to stay where it is drawn at all on a coarse parcel
