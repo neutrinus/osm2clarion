@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Facility icons on the map of an area build (QY7 x08-02): restaurants, hotels, hospitals,
+rest areas, and chain outlets with their own icon code.
+
+The map draws a layer-25 point of type 0x00ff whose 12-byte side entry carries 0x2000|code;
+the unit looks the code up in BICON001.DAT (binary search on code & 0x1fff) and draws that
+PNG, or the kind's generic icon when the code has no entry. Only the kinds of Settings >
+Navigation > Landmark Icons are drawn (restaurant, hotel, rest area, hospital, charging);
+petrol stations and shops never are, whatever their code. So a chain outside those kinds
+can show only under a code of one of them, which the profile chooses.
+
+    map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1]
+    map_icons.py write icons.json TILEDIR OUTDIR [--format x08-02]
+
+chains.json (or the profile's [icons] chains) is a list of {"brand": ..., "code": ...}: an
+object whose brand= (or, without one, name=) is that brand or starts with it plus a space
+gets that code, whatever its kind. Needs osmium and shapely for extract.
+"""
+import glob
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import clarion_bg as cb
+import clarion_tile
+
+RESTAURANT, HOTEL, HOSPITAL, REST_AREA = 0x384, 0xdac, 0x7d0, 0xcc8   # the kinds' generic codes
+KEYS = ('amenity', 'tourism', 'healthcare', 'highway', 'shop', 'brand', 'operator')
+PER_RECORD = 250        # icons one parcel record takes at most (chains and big kinds first)
+
+
+def fold(s):
+    return ' '.join((s or '').casefold().split())
+
+
+def chain_code(tags, chains):
+    """The code of the first chain whose brand matches brand=, operator= or name= (in that
+    order), or None. Any other key of a chain entry is a tag the object must have with that
+    value, e.g. {"brand": "Max", "code": 960, "amenity": "fast_food"}."""
+    for key in ('brand', 'operator', 'name'):
+        v = fold(tags.get(key))
+        if not v:
+            continue
+        for c in chains:
+            b = fold(c['brand'])
+            if (v == b or v.startswith(b + ' ')) and all(
+                    tags.get(k) == want for k, want in c.items() if k not in ('brand', 'code')):
+                return c['code']
+    return None
+
+
+def classify(tags, chains=()):
+    """(code, rank) of an object's map icon, or None. rank 0 = a chain, 1 = hospital, rest
+    area or hotel, 2 = an ordinary restaurant: the order a full record keeps them in, and only
+    ranks 0 and 1 go on level 2."""
+    code = chain_code(tags, chains) if chains else None
+    if code is not None:
+        return code, 0
+    a, t = tags.get('amenity'), tags.get('tourism')
+    if a == 'hospital' or tags.get('healthcare') == 'hospital':
+        return HOSPITAL, 1
+    if tags.get('highway') in ('rest_area', 'services'):
+        return REST_AREA, 1
+    if t in ('hotel', 'motel', 'guest_house', 'hostel'):
+        import extract_pois
+        sub = extract_pois.chain_code(tags.get('brand'))     # the card's own hotel chain logos
+        return (sub if sub != extract_pois.CHAIN_OTHERS else HOTEL), 1
+    if a in ('restaurant', 'fast_food', 'cafe'):
+        return RESTAURANT, 2
+    return None
+
+
+def extract(src, dest, chains=(), bbox=None):
+    import osmium
+    import osmium.filter
+    import osmium.geom
+    from shapely import wkb
+    fab = osmium.geom.WKBFactory()
+    out = []
+
+    def take(oid, tags, lon, lat):
+        if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
+            return
+        got = classify(tags, chains)
+        if got:
+            out.append(dict(id=oid, code=got[0], rank=got[1], lat=round(lat, 7), lon=round(lon, 7)))
+
+    class H(osmium.SimpleHandler):
+        def node(self, n):
+            if n.location.valid():
+                take('n%d' % n.id, {t.k: t.v for t in n.tags}, n.location.lon, n.location.lat)
+
+        def area(self, a):
+            tags = {t.k: t.v for t in a.tags}
+            if classify(tags, chains) is None:
+                return
+            try:
+                c = wkb.loads(bytes.fromhex(fab.create_multipolygon(a))).centroid
+            except (RuntimeError, osmium.InvalidLocationError):
+                return
+            take('%s%d' % ('w' if a.from_way() else 'r', a.orig_id()), tags, c.x, c.y)
+
+    H().apply_file(src, locations=True, filters=[osmium.filter.KeyFilter(*KEYS)])
+    out = dedupe(out)
+    out.sort(key=lambda p: (p['rank'], p['lat'], p['lon'], p['id']))
+    with open(dest, 'w') as f:
+        json.dump(out, f, indent=0)
+    per = {}
+    for p in out:
+        per[p['code']] = per.get(p['code'], 0) + 1
+    print('map icons %d: %s' % (len(out), ', '.join('0x%x %d' % kv for kv in sorted(per.items()))))
+    return out
+
+
+def dedupe(icons, metres=30):
+    """A node and the building around it with one code are one icon (the node wins)."""
+    rank = {'n': 0, 'w': 1, 'r': 2}
+    cells, kept = {}, []
+    step = metres / 111195
+    for p in sorted(icons, key=lambda p: (rank[p['id'][0]], p['id'])):
+        cy, cx = int(p['lat'] / step), int(p['lon'] / step)
+        near = (q for dy in (-1, 0, 1) for dx in (-1, 0, 1) for q in cells.get((cy + dy, cx + dx), ()))
+        if any(q['code'] == p['code'] for q in near):
+            continue
+        kept.append(p)
+        cells.setdefault((cy, cx), []).append(p)
+    return kept
+
+
+def place(rec, icons, lon0, lat0, w, h, level):
+    """Add the icons inside one parcel to a parsed record; returns how many went in."""
+    mine = [p for p in icons if lon0 <= p['lon'] < lon0 + w and lat0 <= p['lat'] < lat0 + h
+            and (level == 1 or p['rank'] < 2)]
+    mine.sort(key=lambda p: p['rank'])
+    mine = mine[:PER_RECORD]
+    for p in mine:
+        x = max(0, min(2047, round((p['lon'] - lon0) / w * 2048)))
+        y = max(0, min(2047, round((p['lat'] - lat0) / h * 2048)))
+        cb.add_point(rec, cb.ICON, x, y, side=cb.emblem_entry(p['code']))
+    return len(mine)
+
+
+def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2)):
+    """Icons onto every B*.DAT of tiledir, written to outdir (touched tiles only).
+    Returns {tile: icons placed}."""
+    import bg_osm
+    os.makedirs(outdir, exist_ok=True)
+    report = {}
+    for f in sorted(glob.glob(os.path.join(tiledir, 'B*.DAT'))):
+        if f.endswith('.nosec4.DAT'):
+            continue
+        name = os.path.basename(f)
+        t = clarion_tile.read_tile(open(f, 'rb').read())
+        n = 0
+        for level, (lon0, lat0, w, h), plain, store in bg_osm.tile_parcels(t, fmt):
+            if level not in levels:
+                continue
+            if not any(lon0 <= p['lon'] < lon0 + w and lat0 <= p['lat'] < lat0 + h for p in icons):
+                continue
+            rec = cb.parse_record(plain)
+            k = place(rec, icons, lon0, lat0, w, h, level)
+            if k:
+                store(cb.build_record(rec))
+                n += k
+        if n:
+            open(os.path.join(outdir, name), 'wb').write(clarion_tile.write_tile(t))
+            report[name] = n
+    return report
+
+
+def main(argv):
+    def opt(name, default=None):
+        if name in argv:
+            i = argv.index(name)
+            v = argv[i + 1]
+            del argv[i:i + 2]
+            return v
+        return default
+    chains = opt('--chains')
+    chains = json.load(open(chains)) if chains else []
+    bbox = opt('--bbox')
+    bbox = [float(v) for v in bbox.split(',')] if bbox else None
+    fmt_name = opt('--format', 'x08-02')
+    if argv[:1] == ['extract'] and len(argv) == 3:
+        extract(argv[1], argv[2], chains, bbox)
+    elif argv[:1] == ['write'] and len(argv) == 4:
+        import clarion_format
+        report = write_icons_area(json.load(open(argv[1])), argv[2], argv[3], clarion_format.get(fmt_name))
+        print('icons placed: %s' % ', '.join('%s %d' % kv for kv in sorted(report.items())))
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

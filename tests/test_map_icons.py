@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+import bg_encode
+import clarion_bg as cb
+import clarion_format
+import map_icons as mi
+
+CHAINS = [{'brand': 'Max', 'code': 0x3c0, 'amenity': 'fast_food'}, {'brand': "McDonald's", 'code': 0x3c1},
+          {'brand': 'InPost', 'code': 0xdaf}]
+
+
+class TestClassify(unittest.TestCase):
+    def test_chain_by_brand_operator_or_name(self):
+        self.assertEqual(mi.classify({'amenity': 'fast_food', 'brand': 'Max'}, CHAINS), (0x3c0, 0))
+        self.assertEqual(mi.classify({'amenity': 'fast_food', 'name': "McDonald's Rondo"}, CHAINS), (0x3c1, 0))
+        self.assertEqual(mi.classify({'amenity': 'parcel_locker', 'operator': 'InPost'}, CHAINS), (0xdaf, 0))
+
+    def test_chain_tag_filter(self):
+        self.assertEqual(mi.classify({'amenity': 'restaurant', 'name': 'Max'}, CHAINS), (mi.RESTAURANT, 2))
+        self.assertIsNone(mi.classify({'shop': 'clothes', 'name': 'Max'}, CHAINS))
+
+    def test_kinds(self):
+        self.assertEqual(mi.classify({'amenity': 'hospital'}), (mi.HOSPITAL, 1))
+        self.assertEqual(mi.classify({'highway': 'services'}), (mi.REST_AREA, 1))
+        self.assertEqual(mi.classify({'tourism': 'hotel'}), (mi.HOTEL, 1))
+        self.assertEqual(mi.classify({'tourism': 'hotel', 'brand': 'Ibis'}), (3550, 1))   # the card's own logo
+        self.assertEqual(mi.classify({'amenity': 'cafe'}), (mi.RESTAURANT, 2))
+        self.assertIsNone(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}))
+
+
+def empty():
+    old, bg_encode.FMT = bg_encode.FMT, clarion_format.X08_02
+    try:
+        return cb.parse_record(bg_encode.build_parcel_record(1, 96, 898, 7, 9, [], [], [])[0])
+    finally:
+        bg_encode.FMT = old
+
+
+class TestPlace(unittest.TestCase):
+    def test_level_two_takes_no_ordinary_restaurant_and_records_are_capped(self):
+        icons = [dict(id='n1', code=0x3c1, rank=0, lat=50.5, lon=17.5),
+                 dict(id='n2', code=mi.RESTAURANT, rank=2, lat=50.6, lon=17.6),
+                 dict(id='n3', code=mi.HOSPITAL, rank=1, lat=52.0, lon=17.5)]
+        rec = empty()
+        self.assertEqual(mi.place(rec, icons, 17.0, 50.0, 1.0, 1.0, 2), 1)
+        rec = empty()
+        self.assertEqual(mi.place(rec, icons, 17.0, 50.0, 1.0, 1.0, 1), 2)
+        many = [dict(id='n%d' % i, code=mi.RESTAURANT, rank=2, lat=50.5, lon=17.5) for i in range(mi.PER_RECORD + 9)]
+        rec = empty()
+        self.assertEqual(mi.place(rec, many, 17.0, 50.0, 1.0, 1.0, 1), mi.PER_RECORD)
+        back = cb.parse_record(cb.build_record(rec))
+        self.assertEqual(sum(s['type'] == cb.ICON for s in back['layers'][25]['shapes']), mi.PER_RECORD)
+
+    def test_dedupe_keeps_the_node(self):
+        got = mi.dedupe([dict(id='w5', code=1, rank=0, lat=50.0, lon=17.0),
+                         dict(id='n9', code=1, rank=0, lat=50.0001, lon=17.0),
+                         dict(id='n10', code=2, rank=0, lat=50.0001, lon=17.0)])
+        self.assertEqual(sorted(p['id'] for p in got), ['n10', 'n9'])
+
+
+if __name__ == '__main__':
+    unittest.main()

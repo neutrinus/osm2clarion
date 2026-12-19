@@ -27,6 +27,19 @@ background_admin = "4,6,7"   # admin_level of voivodeship, powiat and gmina bord
 ev = true               # charging stations (Destination > Charging Station); the 2011 card has none in Poland
 frway = true            # Destination > M-way Entrance/Exit lists today's A and S roads (the 2011 card: 23 routes)
 cameras = true          # speed and red-light cameras from OSM (Settings > Navigation > Safety Guide); the 2011 card has none in Poland
+map_icons = true        # restaurant, hotel, hospital and rest-area icons on the map (Settings > Navigation > Landmark Icons); [icons] gives chains their own
+
+[icons]
+# Chain outlets with their own map icon: brand= (else operator=, name=) matches, other keys are
+# tags the object must have. The code picks the BICON001.DAT entry and the kind the map files it
+# under (0x384.. restaurant, 0xdac.. hotel); the card's BICON needs a PNG under each code
+# (OSM2Leaf tools/bicon_badges.py, skins/green-grid/chain-badges). 0x3c0.. are free restaurant codes.
+chains = [
+    { brand = "Max", code = 0x3c0, amenity = "fast_food" },
+    { brand = "Max Premium Burgers", code = 0x3c0 },
+    { brand = "McDonald's", code = 0x3c1 },
+    { brand = "Burger King", code = 0x3c2 },
+]
 
 [source]
 osm = "build/poland.osm.pbf"
