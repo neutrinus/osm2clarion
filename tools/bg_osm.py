@@ -84,9 +84,9 @@ SPECS = [
     ('green', 3, POLY, 0x1a, ('forest',), (1, 2, 3, 4)),
     ('green', 3, POLY, 0x1d, ('park',), (1, 2, 3)),
     ('green', 3, POLY, 0x1b, ('heath',), (1, 2, 3, 4)),
-    ('water', 7, POLY, 0x15, ('lake',), (1, 2, 3, 4, 5)),
+    ('water', 7, POLY, 0x15, ('lake',), (1, 2, 3, 4, 5, 6)),
     ('water', 8, POLY, 0x10, ('riverarea',), (1, 2, 3, 4)),
-    ('water', 8, LINE, 0x10, ('river', 'stream'), (1, 2, 3, 4, 5)),
+    ('water', 8, LINE, 0x10, ('river', 'stream'), (1, 2, 3, 4, 5, 6)),
     ('water', 9, POLY, 0x11, ('canalarea',), (1, 2, 3)),
     ('water', 9, LINE, 0x11, ('canal',), (1, 2, 3)),
     ('rail', 10, LINE, 0x01, ('rail',), (1, 2)),
@@ -111,17 +111,18 @@ LINE_LEVELS = {'stream': (1, 2)}
 # A river is drawn on level 4 or 5 only when the whole of it (whole_lengths: its pieces of one
 # name joined end to end) is at least this long: the 2011 card's level 5 has the Vistula, the
 # Oder and their large tributaries, not every brook a level-3 parcel shows.
-RIVER_KM = {4: 40, 5: 120}
-PREFIX = {1: 0xc100, 2: 0x5000, 3: 0xa000, 4: 0x8000, 5: 0x8000}   # a shape type's high byte, read off the 2011 card
-PARCEL = {1: (1 / 32, 1 / 48), 2: (1 / 8, 1 / 12), 3: (1 / 2, 1 / 3), 4: (2, 4 / 3), 5: (8, 16 / 3)}   # degrees of lon, lat
+RIVER_KM = {4: 40, 5: 120, 6: 200}
+PREFIX = {1: 0xc100, 2: 0x5000, 3: 0xa000, 4: 0x8000, 5: 0x8000, 6: 0x8000}   # a shape type's high byte, read off the 2011 card
+PARCEL = {1: (1 / 32, 1 / 48), 2: (1 / 8, 1 / 12), 3: (1 / 2, 1 / 3), 4: (2, 4 / 3), 5: (8, 16 / 3),
+          6: (88, 176 / 3)}   # degrees of lon, lat; level 6 is one record for the whole card (EU 2011 box)
 UNITS = 2048
 # Smallest patch drawn, in square parcel units. The 2011 card's 5th percentile is 400-560
 # (level 1), 70-200 (level 2), about 300 (levels 3, 4) for wood and built-up land, and a
 # quarter of that for lakes; OSM is cut into far more pieces, so the floors sit above it.
-MIN_AREA = {1: 1500, 2: 600, 3: 500, 4: 400, 5: 1000}
+MIN_AREA = {1: 1500, 2: 600, 3: 500, 4: 400, 5: 1000, 6: 40}   # level 6: a lake of about 90 km2
 # A coarse level drops a piece smaller than its floor over this before the pieces are joined:
 # a level-5 unit is 16 times a level-4 one, and a town's blocks are each far below its floor.
-SPECK = {3: 50, 4: 50, 5: 800}
+SPECK = {3: 50, 4: 50, 5: 800, 6: 50}
 AREA_FACTOR = {'runway': 0.05, 'built': 0.7, 'lake': 0.25, 'riverarea': 0.25, 'canalarea': 0.25, 'airport': 0.5, 'cemetery': 0.5,
                'golf': 0.5, 'retail': 0.5, 'sports': 0.5, 'industrial': 0.7, 'university': 0.5, 'hospital': 0.5}
 # OSM maps a town block by block and a wood stand by stand; the card draws one shape. Before
@@ -442,6 +443,7 @@ class Areas:
         wanted = {k for s in self.specs for k in s[4]}
         self.edge = wkb.loads(d['inside'])
         self.inside = prep(self.edge)
+        self.outline = self.edge.boundary       # the area's own outline: the country border where it runs on land
         # the boundary in pieces, so cutting a parcel at it does not walk the whole outline
         a, b, c, e = self.edge.bounds
         cells, x = [], a
@@ -815,6 +817,75 @@ def note_labels(areas, plain, level, lon0, lat0, w, h):
         areas.had[(level, round(lon0 / w), round(lat0 / h))] = boxes
 
 
+COUNTRY = 0x07                          # layer 11 line class of a country border
+BORDER_TOL = {1: 0.005, 2: 0.005, 3: 0.01, 4: 0.03, 5: 0.08, 6: 0.3}   # degrees: how far the card's border may lie from OSM's
+
+
+def country_border(layer, outline, rect, lon0, lat0, w, h):
+    """Layer 11 with the card's country border replaced by the area's OSM outline, where the
+    card draws one: OSM's outline is taken only near the card's border lines (so a maritime
+    boundary at sea is not drawn) and the card's lines near OSM's go. (layer, shapes in, out),
+    or None where the parcel has no country border or the layer is not in a form this reads."""
+    import shapely
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    groups = subs_of(layer)
+    if not groups or any('raw' in g for g in groups):
+        return None
+    card = [sh for g in groups if g['kind'] == LINE for sh in g['shapes'] if sh['type'] & 0xff == COUNTRY]
+    if not card:
+        return None
+    level = next((lv for lv, (pw, ph) in PARCEL.items() if abs(pw - w) < 1e-9 and abs(ph - h) < 1e-9), 6)
+    tol = BORDER_TOL[level]
+    ours = shapely.clip_by_rect(outline, *rect.bounds)
+    if ours.is_empty:
+        return None
+    near_ours = ours.buffer(tol, 2)
+    card = [sh for sh in card if len(sh['pts']) > 1]
+    geo = [LineString(unit_coords(sh['pts'], lon0, lat0, w, h)) for sh in card]
+    if not geo:
+        return None
+    near_card = unary_union(geo).buffer(tol, 2)
+    new = []
+    for sh, g in zip(card, geo):
+        if not g.intersects(near_ours):
+            new.append(sh); continue        # away from OSM's outline: the card's line as it is
+        new += line_shapes(overlay('difference', g, near_ours), sh['type'], lon0, lat0, w, h, 2)
+    drawn = line_shapes(overlay('intersection', ours, near_card), card[0]['type'], lon0, lat0, w, h, 2)
+    if not drawn:
+        return None
+    new += drawn
+    kinds = {}
+    for g in groups:
+        kinds.setdefault(g['kind'], []).extend(sh for sh in g['shapes'] if not (g['kind'] == LINE and sh['type'] & 0xff == COUNTRY))
+    kinds.setdefault(LINE, []).extend(new)
+    subs = [Sub(kind=k, shapes=kinds[k]) for k in sorted(kinds) if kinds[k]]
+    if len(subs) > 1:
+        subs[0]['more'] = subs[1:]
+    return subs[0], len(card), len(drawn)
+
+
+def tombstone_labels(sec, gone):
+    """The names section with the card's place, water and POI labels for which gone(x, y)
+    holds turned into road labels nobody points at, entry for entry and byte for byte the
+    same length: the road labels after them are addressed by offset, so nothing may move.
+    (section, how many) or (None, 0) when the section is not in a form this reads."""
+    got = read_names(sec)
+    if got is None:
+        return None, 0
+    ents = got[0]
+    road_flags = next((e[1] for e in ents if e[0] == ROAD_LABEL), 0x2000) & ~0x4000
+    out = bytearray(sec)
+    p, n = 24, 0
+    for typ, flags, x, y, off, text in ents:
+        size = 10 + (2 if flags & 0x4000 else 0) + len(text)
+        if typ != ROAD_LABEL and gone(x, y):
+            out[p:p + size] = struct.pack('>HHHHH', ROAD_LABEL, road_flags, 0, 0, size - 10) + bytes(size - 10)
+            n += 1
+        p += size
+    return bytes(out), n
+
+
 def with_icons(layer, icons, level, drop, inside):
     """Layer 25 with icon points [(class, x, y)] added, after the card's own of ICONS are
     dropped where drop is set and inside(x, y) holds. None when the layer is not in a form
@@ -930,6 +1001,8 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                         continue
                     # the boundary crosses this parcel: the card's shape stays outside it
                     co = unit_coords(sh['pts'], lon0, lat0, w, h)
+                    if len(co) > 1 and not land.intersects(valid(Polygon(co)) if kind == POLY and len(co) >= 4 else LineString(co)):
+                        kept.append(sh); continue       # clear of the boundary: the card's shape as it is
                     if kind == POLY:
                         if len(co) < 4:
                             continue
@@ -957,7 +1030,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                     floor = MIN_AREA[level] * AREA_FACTOR.get(kinds[0], 1) * scale
                     new = poly_shapes(g, typ, lon0, lat0, w, h, floor, 2 * floor)
                 else:
-                    near = [p for k in kinds if level in LINE_LEVELS.get(k, (1, 2, 3, 4, 5))
+                    near = [p for k in kinds if level in LINE_LEVELS.get(k, (1, 2, 3, 4, 5, 6))
                             for p in areas.near(k, level, rect)]
                     if not near:
                         continue
@@ -985,6 +1058,14 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
     if draw_only:
         before = Failures.count
         return (*draw(1.0), Failures.count - before)
+    stoned = 0
+    if 'names' in areas.themes and fix is None and level >= 3 and rec['sections'].get('names'):
+        # the card's own names on the coarse levels go inside the boundary; OSM's take their place
+        from shapely.geometry import Point
+        sec2, stoned = tombstone_labels(rec['sections']['names'], lambda x, y: whole or land.contains(
+            Point(lon0 + x / UNITS * w, lat0 + y / UNITS * h)))
+        if stoned:
+            rec = dict(rec, sections=dict(rec['sections'], names=sec2))
     scale = 1.0
     while True:
         names_added = icons_added = 0
@@ -996,6 +1077,13 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
             layers, nin, nout = draw(scale)
         new_rec = rec.copy()
         new_rec['layers'] = layers
+        if 'borders' in areas.themes and 11 in layers:
+            got11 = country_border(layers[11], areas.outline, rect, lon0, lat0, w, h)
+            if got11 is not None:
+                layers = dict(layers)
+                layers[11] = got11[0]
+                new_rec['layers'] = layers
+                nin += got11[1]; nout += got11[2]; st['border'] += 1
         if 'names' in areas.themes and fix is None and scale == 1.0:
             sec = rec['sections'].get('names')
             got = read_names(sec) if sec is not None else ([], 0, None)
@@ -1013,7 +1101,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                 if added is not None:
                     new_rec['sections'] = dict(rec['sections'], names=added)
                     names_added = len(labels)
-                drop = not have and level <= 2
+                drop = (not have and level <= 2) or stoned > 0
                 if icons or (drop and ICON_LAYER in layers):
                     from shapely.geometry import Point
                     got25 = with_icons(layers.get(ICON_LAYER), icons, level, drop, lambda x, y: whole or land.contains(
@@ -1043,6 +1131,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
             return None
         scale *= 2; st['thinned'] += 1
     st['names_added'] += names_added
+    st['names_dropped'] += stoned
     st['icons_added'] += icons_added
     st['redrawn' if whole else 'mixed'] += 1
     st['shapes_in'] += nin; st['shapes_out'] += nout
@@ -1052,7 +1141,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
 
 def new_stats():
     return dict(records=0, redrawn=0, mixed=0, outside=0, kept_odd=0, kept_big=0, thinned=0, shapes_in=0, shapes_out=0,
-                names_added=0, names_odd=0, icons_added=0, icons_odd=0)
+                names_added=0, names_odd=0, icons_added=0, icons_odd=0, names_dropped=0, border=0)
 
 
 def tile_parcels(t, fmt):
@@ -1180,8 +1269,46 @@ def apply_tile(areas, d, fmt):
     return apply_file(areas, d, fmt)
 
 
-def apply_lev(areas, d, fmt):
-    return apply_file(areas, d, fmt, True)
+def apply_lev(areas, d, fmt, jobs=1):
+    d, st = apply_file(areas, d, fmt, True, jobs)
+    if areas.levels is None or 6 in areas.levels:
+        d = apply_l6(areas, d, fmt, st)
+    return d, st
+
+
+L6_DIR = 0x1300                         # the level-6 directory of LEV3456R.DAT (lev_l6.py)
+
+
+def apply_l6(areas, d, fmt, st):
+    """LEV3456R.DAT with its one level-6 record redrawn (lakes, large rivers, the country
+    border), the new record written at the end of the file; the same bytes where nothing changes."""
+    import clarion_bg
+    from clarion_tile import addr_of, enc_addr, pad256
+    nw = struct.unpack_from('>H', d, 0x1000)[0]
+    w = struct.unpack_from('>%dH' % nw, d, 0x1000)
+    o = w[1]
+    y1, y0, x0, x1, z, t = w[o + 2:o + 8]
+    a = addr_of((z << 16) | t)
+    if a != L6_DIR or d[a + 10:a + 12] != b'\x00\x80':
+        return d
+    tag, ln = struct.unpack_from('>II', d, a + 12)
+    plain = bytes(d[addr_of(tag):addr_of(tag) + 2 * ln])
+    lon0 = clarion_bg.mesh_to_lon((x0 + fmt.x_base) & 0xffff)
+    w6, h6 = float((x1 - x0) & 0xffff), (y1 - y0) / 1.5
+    if abs(w6 - PARCEL[6][0]) > 1e-9 or abs(h6 - PARCEL[6][1]) > 1e-9:
+        return d                        # another card's box: the level's floors were set for this one
+    st['records'] += 1
+    new = redraw(areas, plain, 6, lon0, clarion_bg.mesh_to_lat(y0), w6, h6, st)
+    if new is None:
+        return d
+    if len(new) % 2:
+        new += b'\0'
+    out = bytearray(d)
+    pos = pad256(len(out))
+    out += b'\0' * (pos - len(out)) + new
+    out += b'\0' * (pad256(len(out)) - len(out))
+    struct.pack_into('>II', out, a + 12, enc_addr(pos), len(new) // 2)
+    return bytes(out)
 
 
 def main(argv):
@@ -1218,7 +1345,7 @@ def main(argv):
         Failures.count = 0
         with open(src, 'rb') as f:
             d = f.read()
-        b, st = apply_file(areas, d, P.fmt, is_lev(src), jobs)
+        b, st = apply_lev(areas, d, P.fmt, jobs) if is_lev(src) else apply_file(areas, d, P.fmt, False, jobs)
         with open(dest + '.tmp', 'wb') as f:
             f.write(b)
         os.replace(dest + '.tmp', dest)

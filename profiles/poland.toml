@@ -99,6 +99,21 @@ place_streets = true    # addr:place is the street of an address with no addr:st
 # whole-Poland file joins 68.8% (2026-12).
 joined = 0.65
 box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
+# Municipalities and counties renamed since the 2011 card (OSM teryt boundaries, 2026-12),
+# written into the card's area tree (tools/addr/icode_rename.py). Gmina Slupsk (now Redzikowo)
+# needs a longer name than its row holds and stays; Grabowka, Szczawa (2023) and Walbrzych as a
+# county (2013) have no row: their addresses go to the row they belonged to.
+renames = [
+    { old = "POWIAT JELENIOGORSKI", new = "POWIAT KARKONOSKI", tier = 2 },
+    { old = "CZYZEW-OSADA", new = "CZYZEW" },
+    { old = "KAKOLEWNICA WSCHODNIA", new = "KAKOLEWNICA", tier = 3 },
+    { old = "SITKOWKA-NOWINY", new = "NOWINY", tier = 3 },
+    { old = "SLUPIA (KONECKA)", new = "SLUPIA KONECKA", tier = 3 },
+    { old = "STARGARD SZCZECINSKI", new = "STARGARD" },
+    { old = "STARGARD SZCZECINSKI (GMINA)", new = "STARGARD (GMINA)", tier = 3 },
+    { old = "NOWE MIASTO LUBAWSKIE (GMINA)", new = "BRATIAN", tier = 3 },
+    { old = "WABRZEZNO (GMINA)", new = "RYNSK", tier = 3 },
+]
 
 [targets]
 default = "v2011"
