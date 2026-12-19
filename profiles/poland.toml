@@ -31,10 +31,23 @@ map_icons = true        # restaurant, hotel, hospital and rest-area icons on the
 
 [icons]
 # Chain outlets with their own map icon: brand= (else operator=, name=) matches, other keys are
-# tags the object must have. The code picks the BICON001.DAT entry and the kind the map files it
-# under (0x384.. restaurant, 0xdac.. hotel); the card's BICON needs a PNG under each code
-# (OSM2Leaf tools/bicon_badges.py, skins/green-grid/chain-badges). 0x3c0.. are free restaurant codes.
+# tags the object must have ("*" any value, a list one of them). The code picks the BICON001.DAT
+# entry and the kind the map files it under: 400-499 fuel (drawn only on a card patched with
+# OSM2Leaf tools/landmark_kinds.py, then always), 900-1099 restaurant, 3500-3699 hotel. The
+# card's BICON needs a PNG under each code: OSM2Leaf skins/green-grid/chain-badges/bicon-pl.txt.
+# No parcel lockers: they would be on the map all the time (Marek 2026-12-19).
+fuel = true             # petrol stations (generic 0x190) with the fuel range
 chains = [
+    { brand = "BP", code = 0x193, amenity = "fuel" },
+    { brand = "Shell", code = 0x195, amenity = "fuel" },
+    { brand = "Orlen", code = 0x1a1, amenity = "fuel" },
+    { brand = "PKN Orlen", code = 0x1a1, amenity = "fuel" },
+    { brand = "Lidl", code = 0x1a6, shop = "*" },
+    { brand = "Biedronka", code = 0x1aa, shop = "*" },
+    { brand = "Żabka", code = 0x1bc, shop = "*" },
+    { brand = "Dino", code = 0x1be, shop = "*" },
+    { brand = "Kaufland", code = 0x1cf, shop = "*" },
+    { brand = "IKEA", code = 0x1d9, shop = "*" },
     { brand = "Max", code = 0x3c0, amenity = "fast_food" },
     { brand = "Max Premium Burgers", code = 0x3c0 },
     { brand = "McDonald's", code = 0x3c1 },

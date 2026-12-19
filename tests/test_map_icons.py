@@ -30,6 +30,14 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(mi.classify({'tourism': 'hotel', 'brand': 'Ibis'}), (3550, 1))   # the card's own logo
         self.assertEqual(mi.classify({'amenity': 'cafe'}), (mi.RESTAURANT, 2))
         self.assertIsNone(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}))
+        self.assertEqual(mi.classify({'amenity': 'fuel', 'brand': 'Orlen'}, fuel=True), (mi.FUEL, 1))
+
+    def test_any_value_and_lists(self):
+        chains = [{'brand': 'Lidl', 'code': 0x1a6, 'shop': '*'}, {'brand': 'Dino', 'code': 0x1be, 'shop': ['supermarket', 'convenience']}]
+        self.assertEqual(mi.classify({'shop': 'supermarket', 'brand': 'Lidl'}, chains), (0x1a6, 0))
+        self.assertIsNone(mi.classify({'amenity': 'parking', 'name': 'Lidl'}, chains))
+        self.assertEqual(mi.classify({'shop': 'convenience', 'name': 'Dino'}, chains), (0x1be, 0))
+        self.assertIsNone(mi.classify({'shop': 'bakery', 'name': 'Dino'}, chains))
 
 
 def empty():

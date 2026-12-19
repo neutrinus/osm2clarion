@@ -444,7 +444,8 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         with open(chains, 'w') as f:
             json.dump(P.raw.get('icons', {}).get('chains', []), f)
         box = ['--bbox', ','.join(map(str, A['bbox']))] if A.get('bbox') else []
-        run(tool('map_icons.py'), 'extract', need_osm(), listed, '--chains', chains, *box)
+        run(tool('map_icons.py'), 'extract', need_osm(), listed, '--chains', chains, *box,
+            *(['--fuel'] if P.raw.get('icons', {}).get('fuel') else []))
         import map_icons
         tiles_in = os.path.join(icon_dir, 'in')
         os.makedirs(tiles_in)

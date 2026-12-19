@@ -10,7 +10,7 @@ Navigation > Landmark Icons are drawn (restaurant, hotel, rest area, hospital, c
 petrol stations and shops never are, whatever their code. So a chain outside those kinds
 can show only under a code of one of them, which the profile chooses.
 
-    map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1]
+    map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1] [--fuel]
     map_icons.py write icons.json TILEDIR OUTDIR [--format x08-02]
 
 chains.json (or the profile's [icons] chains) is a list of {"brand": ..., "code": ...}: an
@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import clarion_bg as cb
 import clarion_tile
 
-RESTAURANT, HOTEL, HOSPITAL, REST_AREA = 0x384, 0xdac, 0x7d0, 0xcc8   # the kinds' generic codes
+RESTAURANT, HOTEL, HOSPITAL, REST_AREA, FUEL = 0x384, 0xdac, 0x7d0, 0xcc8, 0x190   # the kinds' generic codes
 KEYS = ('amenity', 'tourism', 'healthcare', 'highway', 'shop', 'brand', 'operator')
 PER_RECORD = 250        # icons one parcel record takes at most (chains and big kinds first)
 
@@ -35,10 +35,18 @@ def fold(s):
     return ' '.join((s or '').casefold().split())
 
 
+def has(value, want):
+    """A chain entry's tag test: "*" any value, a list any of its values, else that value."""
+    if want == '*':
+        return value is not None
+    return value in want if isinstance(want, list) else value == want
+
+
 def chain_code(tags, chains):
     """The code of the first chain whose brand matches brand=, operator= or name= (in that
     order), or None. Any other key of a chain entry is a tag the object must have with that
-    value, e.g. {"brand": "Max", "code": 960, "amenity": "fast_food"}."""
+    value ("*": any value, a list: one of them), e.g. {"brand": "Max", "code": 960,
+    "amenity": "fast_food"} or {"brand": "Lidl", "code": 422, "shop": "*"}."""
     for key in ('brand', 'operator', 'name'):
         v = fold(tags.get(key))
         if not v:
@@ -46,15 +54,16 @@ def chain_code(tags, chains):
         for c in chains:
             b = fold(c['brand'])
             if (v == b or v.startswith(b + ' ')) and all(
-                    tags.get(k) == want for k, want in c.items() if k not in ('brand', 'code')):
+                    has(tags.get(k), want) for k, want in c.items() if k not in ('brand', 'code')):
                 return c['code']
     return None
 
 
-def classify(tags, chains=()):
+def classify(tags, chains=(), fuel=False):
     """(code, rank) of an object's map icon, or None. rank 0 = a chain, 1 = hospital, rest
     area or hotel, 2 = an ordinary restaurant: the order a full record keeps them in, and only
-    ranks 0 and 1 go on level 2."""
+    ranks 0 and 1 go on level 2. fuel: petrol stations too (0x190), for a card whose Navi.exe
+    draws the fuel range (OSM2Leaf tools/landmark_kinds.py); the factory never draws it."""
     code = chain_code(tags, chains) if chains else None
     if code is not None:
         return code, 0
@@ -69,10 +78,12 @@ def classify(tags, chains=()):
         return (sub if sub != extract_pois.CHAIN_OTHERS else HOTEL), 1
     if a in ('restaurant', 'fast_food', 'cafe'):
         return RESTAURANT, 2
+    if a == 'fuel' and fuel:
+        return FUEL, 1
     return None
 
 
-def extract(src, dest, chains=(), bbox=None):
+def extract(src, dest, chains=(), bbox=None, fuel=False):
     import osmium
     import osmium.filter
     import osmium.geom
@@ -83,7 +94,7 @@ def extract(src, dest, chains=(), bbox=None):
     def take(oid, tags, lon, lat):
         if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
             return
-        got = classify(tags, chains)
+        got = classify(tags, chains, fuel)
         if got:
             out.append(dict(id=oid, code=got[0], rank=got[1], lat=round(lat, 7), lon=round(lon, 7)))
 
@@ -94,7 +105,7 @@ def extract(src, dest, chains=(), bbox=None):
 
         def area(self, a):
             tags = {t.k: t.v for t in a.tags}
-            if classify(tags, chains) is None:
+            if classify(tags, chains, fuel) is None:
                 return
             try:
                 c = wkb.loads(bytes.fromhex(fab.create_multipolygon(a))).centroid
@@ -183,8 +194,11 @@ def main(argv):
     bbox = opt('--bbox')
     bbox = [float(v) for v in bbox.split(',')] if bbox else None
     fmt_name = opt('--format', 'x08-02')
+    fuel = '--fuel' in argv
+    if fuel:
+        argv.remove('--fuel')
     if argv[:1] == ['extract'] and len(argv) == 3:
-        extract(argv[1], argv[2], chains, bbox)
+        extract(argv[1], argv[2], chains, bbox, fuel)
     elif argv[:1] == ['write'] and len(argv) == 4:
         import clarion_format
         report = write_icons_area(json.load(open(argv[1])), argv[2], argv[3], clarion_format.get(fmt_name))
