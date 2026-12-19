@@ -109,6 +109,12 @@ prefix = [2, 4, 7]
 places = ["city", "town", "village", "hamlet"]
 merge_km = 3.0
 twin = { suffix = " (GMINA)", code_end = "2" }   # a rural gmina named like the town beside it
+# Other language frames of the card (5 German, 4 French, 2 English, 7 Italian, 10 Dutch,
+# 6 Spanish, 8 Portuguese): a city's own name there from OSM name:xx (BRESLAU, VARSOVIE),
+# for the city, its gmina and its city county; every other row keeps the Polish name, as
+# the 2011 card does (it named 2 to 14 cities per language).
+languages = { 5 = "de", 4 = "fr", 2 = "en", 7 = "it", 10 = "nl", 6 = "es", 8 = "pt" }
+translate = ["city"]
 tiers = [
     { level = 4, strip = ["^WOJEWODZTWO "], format = "WOJ. {name}" },
     { level = 6 },

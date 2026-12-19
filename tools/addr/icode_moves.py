@@ -176,6 +176,7 @@ class Remap:
         # old row survives as a husk, every old ladder is in pairs
         self.tree = [(tuple(r[0]), r[1], tuple(r[2:4]) or None) for r in tree] if tree is not None else None
         self.unmatched = set()       # old rows a rebuilt tree has no row of that name for
+        self.own_names = None
         self.husks = set() if self.rebuilt else {a for a, _ in self.pairs} | self.emptied
 
     @property
@@ -203,6 +204,10 @@ class Remap:
         r = cls(m.get('remap', ()), m.get('added', ()), m.get('emptied', ()), m.get('moved', ()),
                 m.get('tree') if m.get('rebuilt') else None)
         r.unmatched = {tuple(a) for a in m.get('unmatched', ())}
+        # rows of a rebuilt tree with their own names in other languages, None where the
+        # spec gave none (the frames keep the card's)
+        r.own_names = {tuple(a): {int(k): v for k, v in t.items()} for a, t in m['own_names']} \
+            if 'own_names' in m else None
         return r
 
 

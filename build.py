@@ -270,6 +270,8 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
     want_icode = bool(P.raw.get('addr', {}).get('renames') or P.raw.get('addr', {}).get('moves')
                       or P.raw.get('addr', {}).get('tree'))
     icode_arg = ['--icode', icode_dir] if want_icode else []      # the addr steps read the area tree it wrote
+    # a tree written anew: the later steps take a point's settlement from the addresses around it
+    streets_arg = ['--streets', os.path.join(addr_dir, 'street_ladders.json')] if P.raw.get('addr', {}).get('tree') else []
     addr_area = addr_area or area
     if addr_area not in areas:
         raise SystemExit('--addr-area %s: the profile has no such area' % addr_area)
@@ -487,7 +489,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             print('the profile sets no [build] inter; the card keeps its intersection files')
             return
         same_base()
-        run(tool('addr/build_inter.py'), inter_dir, '--profile', prof, '--card', base, '--roads', roads, *icode_arg,
+        run(tool('addr/build_inter.py'), inter_dir, '--profile', prof, '--card', base, '--roads', roads, *icode_arg, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells])
 
     def point():
@@ -503,7 +505,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         os.makedirs(point_dir)
         pois = os.path.join(point_dir, 'pois.json')
         run(tool('extract_pois.py'), need_osm(), pois, *(['--genres', B['poi_genres']] if B.get('poi_genres') else []))
-        run(tool('addr/build_point.py'), point_dir, '--profile', prof, '--card', base, '--pois', pois, *icode_arg,
+        run(tool('addr/build_point.py'), point_dir, '--profile', prof, '--card', base, '--pois', pois, *icode_arg, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells])
 
     def ev():
@@ -518,7 +520,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         stations = os.path.join(ev_dir, 'stations.json')
         run(tool('extract_ev.py'), need_osm(), stations, '--relations', ','.join(map(str, A['relations'])),
             *(['--plugs', B['ev_plugs']] if B.get('ev_plugs') else []))
-        run(tool('addr/build_ev.py'), ev_dir, '--profile', prof, '--card', base, '--stations', stations, *icode_arg,
+        run(tool('addr/build_ev.py'), ev_dir, '--profile', prof, '--card', base, '--stations', stations, *icode_arg, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells])
 
     def frway():
@@ -532,7 +534,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         os.makedirs(frway_dir)
         ramps = os.path.join(frway_dir, 'ramps.json')
         run(tool('extract_frway.py'), need_osm(), ramps, *(['--refs', B['frway_refs']] if B.get('frway_refs') else []))
-        run(tool('addr/build_frway.py'), frway_dir, '--profile', prof, '--card', base, '--ramps', ramps, *icode_arg,
+        run(tool('addr/build_frway.py'), frway_dir, '--profile', prof, '--card', base, '--ramps', ramps, *icode_arg, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells], '--shapes', *[shapes[c] for c in cells])
 
     def icode():

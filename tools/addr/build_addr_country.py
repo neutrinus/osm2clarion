@@ -283,13 +283,38 @@ def print_municipality_counts(label, keys):
     print('%s by boundary: %d, by fallback: %d' % (label, hits, total - hits))
 
 
+STREET_LADDERS = 'street_ladders.json'
+
+
+def ladders_by_street(found, at):
+    """[[street, ladder, lat, lon, addresses]]: where each street's addresses lie (mean per
+    0.01 degree cell) and the settlement they went to. The inter, point, ev and frway steps
+    of a tree written anew take a ladder from here: the settlement the addresses around a
+    point belong to, rather than the 2011 card's nearest record (icode_rebuild.py)."""
+    acc = collections.defaultdict(lambda: [0.0, 0.0, 0])
+    for r in found:
+        pl = at.get(id(r))
+        if not pl:
+            continue
+        a = acc[(r['street'], pl[0][1], round(r['lat'], 2), round(r['lon'], 2))]
+        a[0] += r['lat']
+        a[1] += r['lon']
+        a[2] += 1
+    return [[st, list(lad), round(la / n, 5), round(lo / n, 5), n] for (st, lad, _a, _b), (la, lo, n) in acc.items()]
+
+
 def by_settlement(P, ic, factory, found, fmt, municipalities, osm, remap=None):
     """(places, names, report lines) for a whole country, each address placed by settle.py.
     places(rows) gives each row its ((town, ladder), ...): its own settlement, then the
     others that list its links."""
     fold = settle.folder(fmt)
-    tree, _ = settle.area_tree(ic, P.country, fmt.codec, skip=remap.husks if remap else ())
-    recs = settle.factory_records(factory, fmt, tree, remap)
+    if remap and remap.rebuilt:
+        # the tree's own places, by its local-language frame (20: POLSKA), not the 2011 streets
+        tree, _ = settle.area_tree(ic, P.country, fmt.codec, lang=icode_moves.LOCAL)
+        recs = settle.tree_records(remap, tree)
+    else:
+        tree, _ = settle.area_tree(ic, P.country, fmt.codec, skip=remap.husks if remap else ())
+        recs = settle.factory_records(factory, fmt, tree, remap)
     S = settle.Settler(tree, recs, municipalities.names, fold, town_first=bool(P.raw['addr'].get('town_first')))
     names = {k: {i: n for n, i in s.items()} for k, (_, s) in tree.items()}
 
@@ -393,6 +418,7 @@ def main():
     found, outline = rows(P, a.pbf, area, addresses, municipalities)
     trim('addresses')
     settled = None
+    street_ladders = None
     if municipality:
         _, path, settlements, _ = ladder(ic, P.country, municipality, fmt.codec)
         home = municipality if municipality in settlements else None
@@ -414,6 +440,7 @@ def main():
         print('\n'.join(lines))
         at = {id(r): pl for r, pl in zip(found, places.found)}
         settled = (at, places)
+        street_ladders = ladders_by_street(found, at)
         # a street is placed whole in its kunta, then listed under its settlements
         ents, odd = group(found, lambda r: (None, at[id(r)][0][1][:-1]), text, names)
     ents, skipped = place(links, ents, reach, join_up=True)
@@ -455,6 +482,9 @@ def main():
                      **(dict(ranges=[{k: r[k] for k in r if k not in ('points', 'of')} for r in e['ranges']])
                         if 'ranges' in e else dict(link=e['link']))), ensure_ascii=False))
         f.write('\n]\n')
+    if street_ladders is not None:
+        with open(od / STREET_LADDERS, 'w') as f:
+            json.dump(street_ladders, f, ensure_ascii=False, separators=(',', ':'))
     (od / 'addr_skipped.json').write_text(json.dumps(skipped + odd + links.cut, ensure_ascii=False, indent=1))
     (od / 'addr_other_language.json').write_text(json.dumps(other, ensure_ascii=False, indent=1))
     ranged = [e for e in ents if 'ranges' in e]

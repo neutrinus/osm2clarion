@@ -133,18 +133,18 @@ def match(old, new, prefix_old, prefix_new, pairs, scope=None, near=None, kept=T
 
 
 def build_node(rows, deepest_at, depth, names_for, terminator=lambda lad: True):
-    """A Node for spec rows at `depth` (1 = the country's children); names_for(ladder, name)
-    gives the name to write (another language's own name for a row the card had);
+    """A Node for spec rows at `depth` (1 = the country's children); names_for(ladder, names
+    from the country down to the row) gives the name to write (another language's own name for a row the card had);
     terminator(ladder of the parent row) whether a deepest-level list carries its row-count
     terminator (the 2011 card leaves it out of 73 of Poland's 2,479 settlement lists, all of
     them one settlement named like its gmina; a new list gets it, as most have)."""
-    def make(rows, depth, prefix):
+    def make(rows, depth, prefix, path=()):
         deepest = depth == deepest_at and terminator(prefix)
         packed, kids = [], []
         for k, (name, sub) in enumerate(rows):
             lad = prefix + (k,)
-            child = make(spec_rows(sub), depth + 1, lad) if sub is not None else None
-            nm = names_for(lad, name).encode('latin-1', 'replace')
+            child = make(spec_rows(sub), depth + 1, lad, path + (name,)) if sub is not None else None
+            nm = names_for(lad, path + (name,)).encode('latin-1', 'replace')
             packed.append(ic.pack_row(nm, 0, 0, k, leaf=child is None))
             kids.append(child)
         raw = ic.pack_list(packed, 0, deepest)
@@ -178,6 +178,9 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None):
     """(new bytes, pairs, new tree): the country's subtree replaced in every area frame; pairs
     [(old ladder, new ladder, by name)] from the local frame. old_points {old ladder:
     (lat, lon)} sends an old row with no counterpart to the nearest new row with coordinates."""
+    spec = dict(spec)
+    own = spec.pop('_names', None)        # [[names path, {frame language: name}]] from OSM
+    own = None if own is None else {tuple(p): {int(k): v for k, v in t.items()} for p, t in own}
     rows = spec_rows(spec)
     pts = new_points(spec, ordinal)
 
@@ -236,14 +239,19 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None):
                 nm, node = node.name(k), node.kids[k][1]
             return nm
 
-        def names_for(lad, name):
-            # the local frame has today's names; another keeps its own name for a row the
-            # card had (BRESLAU, VARSOVIE) where it differs from the card's local one
+        def names_for(lad, path):
+            # the local frame has today's names; another frame the spec's own name for the
+            # row (OSM name:de and the like: BRESLAU, VARSOVIE), else the local one. A spec
+            # without such names keeps each frame's own name for a row the card had where
+            # it differs from the card's local one
+            name = path[-1]
+            if own is not None:
+                return name if lang == LOCAL else own.get(path, {}).get(lang, name)
             o = back.get((ordinal,) + lad)
             if o is None or lang == LOCAL:
                 return name
-            own = name_at(o)
-            return own if own and own != local_name(o) else name
+            theirs = name_at(o)
+            return theirs if theirs and theirs != local_name(o) else name
         def terminator(lad):
             o = back.get((ordinal,) + lad)
             if o is None:
@@ -254,23 +262,26 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None):
             return node is None or node.deepest()
         pn.kids[pi][1] = build_node(rows, nlabels - 1, 1, names_for, terminator)
         pn.set_sub(pi, pn.kids[pi][1])
-    return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts)
+    return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts, own)
 
 
 def moves_json(pairs, new, ordinal):
     """moves.json for a rebuilt tree: every old ladder's new one, and every new row with the
     coordinates the spec gave (the POINT build writes the ADM names and settlements from it)."""
-    new_tree, pts = new
-    rows = []
+    new_tree, pts, own = new
+    rows, names = [], []
 
-    def walk(t, prefix):
+    def walk(t, prefix, path):
         for k, (n, s) in enumerate(t or []):
             lad = prefix + (k,)
             rows.append([list(lad), n] + list(pts.get(lad, ())))
-            walk(s, lad)
-    walk(new_tree, (ordinal,))
+            if own and own.get(path + (n,)):
+                names.append([list(lad), own[path + (n,)]])
+            walk(s, lad, path + (n,))
+    walk(new_tree, (ordinal,), ())
     return {'rebuilt': True, 'remap': [[list(o), list(n)] for o, n, _ in pairs],
-            'unmatched': [list(o) for o, _n, named in pairs if not named], 'tree': rows}
+            'unmatched': [list(o) for o, _n, named in pairs if not named], 'tree': rows,
+            **({'own_names': names} if own is not None else {})}
 
 
 def settlement_points(point):

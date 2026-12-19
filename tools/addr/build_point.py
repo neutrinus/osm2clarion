@@ -87,6 +87,39 @@ class Ladders:
         return self.lvs[int(self.tree.nearest(self.plane.points(lon, lat)[0]))]
 
 
+class StreetLadders:
+    """The ladder at a point from the addr step's street_ladders.json (a tree written anew):
+    that of the nearest addresses, or of the nearest addresses on a street of a given name."""
+
+    def __init__(self, path):
+        import numpy as np
+        from shapely import STRtree
+        rows = json.load(open(path))
+        self.np = np
+        self.lvs = [tuple(r[1]) for r in rows]
+        lat = np.array([r[2] for r in rows])
+        lon = np.array([r[3] for r in rows])
+        self.plane = addr_links.Plane(lon, lat)
+        self.tree = STRtree(self.plane.points(lon, lat))
+        named = collections.defaultdict(list)
+        for i, r in enumerate(rows):
+            named[addre_io.fold_key(r[0].upper())].append(i)
+        self.byname = {n: (np.array(ix), lat[ix], lon[ix]) for n, ix in named.items()}
+
+    def __call__(self, lat, lon):
+        return self.lvs[int(self.tree.nearest(self.plane.points(lon, lat)[0]))]
+
+    def on_street(self, name, lat, lon, km):
+        """The ladder of the nearest addresses on a street of that name within km, else None."""
+        got = self.byname.get(addre_io.fold_key(str(name).upper()))
+        if got is None:
+            return None
+        ix, la, lo = got
+        d = self.np.hypot((la - lat) * 111.2, (lo - lon) * 111.2 * math.cos(math.radians(lat)))
+        i = int(d.argmin())
+        return self.lvs[ix[i]] if d[i] <= km else None
+
+
 def link_refs(tile_recs, la, lo, x, y, lat, around=False):
     """(refs, foot x, foot y, parcel code) of the nearest link to a point, in its own parcel
     or, with around, the nearest of its own and the eight around it; None when none has a road."""
@@ -181,8 +214,9 @@ def rebuilt_adm(names, remap, codec='latin-1'):
     """The ADM name records of a tree written anew (icode_rebuild.py): as the card has them,
     a record for every row at the depths the frame lists (Poland: gminas and settlements),
     none for a settlement named like its gmina (the gmina's record stands for it), in search
-    key order; a record in another language (CRACOVIE, GRUNBERG) follows its row where that
-    row was found again by name."""
+    key order. Records in other languages (CRACOVIE, GRUNBERG) come from the tree's own names
+    (moves.json own_names), or, for a tree with none, follow the card's where their row was
+    found again by name."""
     parsed = [point_v5.adm_parse(r) for r in names]
     depths = {d for d, _l, _m, _n in parsed}
     deepest = max(depths)
@@ -194,10 +228,20 @@ def rebuilt_adm(names, remap, codec='latin-1'):
         if len(lad) == deepest and name == named[lad[:-1]].replace(' (GMINA)', ''):
             continue
         out.append(adm_new(lad, name.encode(codec, 'replace')))
-    for r, (d, lad, mid, _n) in zip(names, parsed):
-        old = struct.unpack('>%dH' % d, lad)
-        if mid != b'\0\x14' and old not in remap.unmatched:
-            out.append(r[:6] + struct.pack('>%dH' % d, *remap(old)) + r[6 + 2 * d:])
+    if remap.own_names is not None:
+        # other languages from the tree (OSM name:de and the like), by the same rule
+        for lad, langs in remap.own_names.items():
+            if len(lad) not in depths:
+                continue
+            if len(lad) == deepest and named[lad] == named[lad[:-1]].replace(' (GMINA)', ''):
+                continue
+            for lang, nm in sorted(langs.items()):
+                out.append(adm_new(lad, nm.encode(codec, 'replace'), lang))
+    else:
+        for r, (d, lad, mid, _n) in zip(names, parsed):
+            old = struct.unpack('>%dH' % d, lad)
+            if mid != b'\0\x14' and old not in remap.unmatched:
+                out.append(r[:6] + struct.pack('>%dH' % d, *remap(old)) + r[6 + 2 * d:])
     out.sort(key=lambda r: (point_v5.search_key(point_v5.adm_parse(r)[3].decode(codec)), point_v5.adm_parse(r)[1]))
     return out
 
@@ -225,7 +269,7 @@ def tree_settlements(remap, tile_recs, fmt, skipped, st):
     return out
 
 
-def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None):
+def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None, streets=None):
     """A point_v5.Point-shaped object with the new content, and the stats. remap
     (icode_moves.Remap): rows moved or created in the area tree since the card was made."""
     fields = [point_v5.parse_name_record(r) for r in old.names]
@@ -259,7 +303,7 @@ def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None):
         towns = tree_settlements(remap, tile_recs, fmt, skipped, st)
         recs += [(point_v5.NameRecord(**f), point_v5.LANG_LOCAL, None) for f in towns]
         fields = []
-        ladder = Ladders(towns)
+        ladder = streets or Ladders(towns)
     else:
         ladder = Ladders(fields)
     for i, f in enumerate(fields):
@@ -353,6 +397,7 @@ def main():
     ap.add_argument('--pois', required=True, help="extract_pois.py's output")
     ap.add_argument('--tiles', nargs='+', required=True)
     ap.add_argument('--icode', help="the icode step's folder: its area tree and moves.json in place of the card's")
+    ap.add_argument('--streets', help="the addr step's street_ladders.json: a facility's ladder is that of the addresses nearest it")
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
     fmt = P.fmt
@@ -369,7 +414,8 @@ def main():
         raise SystemExit('%s on the card is area %d, not country %d (ordinal %d)' % (name, old.area, P.country, ordinal))
     pois = json.load(open(a.pois))
     tile_recs = poi_point.road_tile_records(a.tiles)
-    new, st, skipped = build(old, pois, tile_recs, fmt, rules, upper_areas(ic, P.country) if rules else None, remap)
+    new, st, skipped = build(old, pois, tile_recs, fmt, rules, upper_areas(ic, P.country) if rules else None, remap,
+                             StreetLadders(a.streets) if a.streets else None)
     out = point_v5.assemble(new, fmt.deflate)
     back = point_v5.Point(out)
     assert (back.keys, back.rows, back.names, back.infos) == (new.keys, new.rows, new.names, new.infos)

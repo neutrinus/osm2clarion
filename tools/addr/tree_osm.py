@@ -34,6 +34,19 @@ def fold(s):
     return unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode().upper().strip()
 
 
+def own_spelling(name):
+    """Another language's name as the card writes it: capitals, Latin-1 letters kept
+    (CRACÓVIA, BELGIË), any other letter without its accent (L for Ł)."""
+    out = []
+    for ch in (name or '').replace('ł', 'l').replace('Ł', 'L').upper():
+        try:
+            ch.encode('latin-1')
+            out.append(ch)
+        except UnicodeEncodeError:
+            out.append(unicodedata.normalize('NFKD', ch).encode('ascii', 'ignore').decode())
+    return ''.join(out).strip()
+
+
 def unit_name(name, tier):
     n = fold(name)
     for pat in tier.get('strip', []):
@@ -66,9 +79,17 @@ def build_spec(units, places, cfg):
     rank = {k: i for i, k in enumerate(kinds)}
     rows = collections.defaultdict(list)
     middle = collections.defaultdict(list)
-    for kind, name, lat, lon, code in sorted(places, key=lambda p: rank.get(p[0], len(kinds))):
+    langs = cfg.get('languages', {})          # frame language code: OSM name:xx suffix
+    translate = set(cfg.get('translate', []))
+    own = {}                                  # (unit code, folded name): {frame language: name}
+    for kind, name, lat, lon, code, *more in sorted(places, key=lambda p: rank.get(p[0], len(kinds))):
         if not code or not name:
             continue
+        if kind in translate and more and more[0]:
+            got = {int(k): own_spelling(more[0][v]) for k, v in langs.items() if more[0].get(v)}
+            got = {k: v for k, v in got.items() if v and fold(v) != fold(name)}     # not Łódź as LÓDZ
+            if got:
+                own.setdefault((code, fold(name)), got)
         middle[code].append((lat, lon))
         if kind not in rank:
             continue
@@ -77,7 +98,7 @@ def build_spec(units, places, cfg):
                for m, a, b in rows[code]):
             continue
         rows[code].append([n, round(lat, 6), round(lon, 6)])
-    spec = {}
+    spec, own_rows = {}, []
     low = len(tiers) - 1
     for code, n in sorted(names[low].items()):
         parents = [names[t].get(code[:prefix[t]]) for t in range(low)]
@@ -93,6 +114,19 @@ def build_spec(units, places, cfg):
         for p in parents:
             node = node.setdefault(p, {})
         node[n] = sorted(here)
+        # a place known by its own name in other languages (BRESLAU, CRACOVIE): the place,
+        # and the gmina and county named like it
+        for row in here:
+            got = own.get((code, row[0]))
+            if not got:
+                continue
+            own_rows.append([parents + [n, row[0]], got])
+            if n == row[0]:
+                own_rows.append([parents + [n], got])
+            if parents[-1] == row[0]:
+                own_rows.append([parents, got])
+    if langs:
+        spec['_names'] = own_rows        # other languages come from OSM, even where none is named
     return spec
 
 
@@ -127,15 +161,19 @@ def read_osm(pbf, cfg):
             polys.extend((t[tag], p) for p in parts if isinstance(p, (Polygon, MultiPolygon)) and not p.is_empty)
     pf = osmium.filter.KeyFilter('place')
     for n in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(pf):
-        places.append((n.tags.get('place'), n.tags.get('name'), n.location.lat, n.location.lon))
+        t = n.tags
+        other = {v: t.get('name:' + v) for v in cfg.get('languages', {}).values()} \
+            if t.get('place') in cfg.get('translate', []) else None
+        places.append((t.get('place'), t.get('name'), n.location.lat, n.location.lon, other))
     keys = MunicipalityLookup(polys).lookup([p[2] for p in places], [p[3] for p in places])
-    return units, [p + (k,) for p, k in zip(places, keys)]
+    return units, [p[:4] + (k, p[4]) for p, k in zip(places, keys)]
 
 
 PL = {'code': 'teryt:terc', 'prefix': [2, 4, 7], 'tiers': [
     {'level': 4, 'strip': ['^WOJEWODZTWO '], 'format': 'WOJ. {name}'},
     {'level': 6, 'format': '{name}'},
-    {'level': 7, 'strip': ['^(GMINA|MIASTO) ']}], 'twin': {'suffix': ' (GMINA)', 'code_end': '2'}}
+    {'level': 7, 'strip': ['^(GMINA|MIASTO) ']}], 'twin': {'suffix': ' (GMINA)', 'code_end': '2'},
+    'languages': {'5': 'de', '4': 'fr'}, 'translate': ['city']}
 
 
 def selftest():
@@ -144,7 +182,8 @@ def selftest():
              (6, '0218', 'powiat stargardzki'), (7, '0218011', 'Stargard'), (7, '0218022', 'gmina Stargard')]
     places = [('town', 'Boguszów-Gorce', 50.75, 16.2, '0221011'), ('village', 'Łomnica', 50.6, 16.4, '0221022'),
               ('village', 'Łomnica', 50.61, 16.4, '0221022'), ('village', 'Łomnica', 50.7, 16.5, '0221022'),
-              ('hamlet', 'Kolonia', 50.65, 16.45, '0221022'), ('city', 'Wałbrzych', 50.77, 16.28, '0265011'),
+              ('hamlet', 'Kolonia', 50.65, 16.45, '0221022'),
+              ('city', 'Wałbrzych', 50.77, 16.28, '0265011', {'de': 'Waldenburg', 'fr': 'Wałbrzych'}),
               ('hamlet', 'Przemocze', 53.3, 15.0, '0218022')]
     s = build_spec(units, places, PL)
     w = s['WOJ. DOLNOSLASKIE']
@@ -153,6 +192,10 @@ def selftest():
     st = w['POWIAT STARGARDZKI']
     assert set(st) == {'STARGARD', 'STARGARD (GMINA)'}, st
     assert st['STARGARD (GMINA)'] == [['STARGARD', 53.3, 15.0]], st      # no village: its own name
+    assert s['_names'] == [[['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
+                           [['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
+                           [['WOJ. DOLNOSLASKIE', 'WALBRZYCH'], {5: 'WALDENBURG'}]], s['_names']
+    assert own_spelling('Cracóvia') == 'CRACÓVIA' and own_spelling('Łódź') == 'LÓDZ'
     print('tree_osm selftest OK')
     return 0
 
@@ -172,7 +215,7 @@ def main(argv):
     spec = build_spec(units, places, cfg)
     with open(a.out, 'w') as f:
         json.dump(spec, f, ensure_ascii=False)
-    level, counts = [spec], []
+    level, counts = [{k: v for k, v in spec.items() if k != '_names'}], []
     for _ in cfg['tiers']:
         level = [v for d in level for v in d.values()]
         counts.append(len(level))
