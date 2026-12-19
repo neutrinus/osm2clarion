@@ -12,7 +12,10 @@ can show only under a code of one of them, which the profile chooses.
 
     map_icons.py extract poland.osm.pbf icons.json [--chains chains.json] [--bbox LON0,LAT0,LON1,LAT1]
         [--plain restaurant,hotel,hospital,rest_area,fuel]
-    map_icons.py write icons.json TILEDIR OUTDIR [--format x08-02]
+    map_icons.py write icons.json TILEDIR OUTDIR [--format x08-02] [--boundary bg.pickle]
+
+--boundary (bg_osm.py extract's pickle) drops the card's own icons inside the area first:
+the 2011 restaurants, petrol stations and hotels would stay next to OSM's.
 
 chains.json (or the profile's [icons] chains) is a list of {"brand": ..., "code": ...}: an
 object whose brand= (or, without one, name=) is that brand or starts with it plus a space
@@ -160,12 +163,54 @@ def place(rec, icons, lon0, lat0, w, h, level):
     return len(mine)
 
 
-def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2)):
-    """Icons onto every B*.DAT of tiledir, written to outdir (touched tiles only).
-    Returns {tile: icons placed}."""
+def strip_icons(rec, inside, lon0, lat0, w, h):
+    """Drop the card's own facility icons (0x00ff points with a side entry) where inside(lon,
+    lat) holds, and close the gaps in the point side section; other indexed points (cameras)
+    keep their entries. Returns how many went."""
+    g = rec['layers'].get(25)
+    if g is None or 'shapes' not in g or g.get('more'):
+        return 0
+    sec = rec['sections'].get('points', b'')
+    starts = sorted({sh['idx'] for sh in g['shapes'] if 'idx' in sh})
+    ends = dict(zip(starts, starts[1:] + [len(sec) // 2]))
+
+    def gone(sh):
+        if sh['type'] != cb.ICON or 'idx' not in sh:
+            return False
+        x, y = sh['pts'][0]
+        return inside(lon0 + x / 2048 * w, lat0 + (y & 0x7fff) / 2048 * h)
+    drop = [sh for sh in g['shapes'] if gone(sh)]
+    if not drop:
+        return 0
+    keep = [sh for sh in g['shapes'] if not gone(sh)]
+    new, moved = b'', {}
+    for sh in keep:
+        if 'idx' in sh:
+            i = sh['idx']
+            if i not in moved:
+                moved[i] = len(new) // 2
+                new += sec[2 * i:2 * ends[i]]
+            sh['idx'] = moved[i]
+    g['shapes'] = keep
+    rec['sections']['points'] = new
+    return len(drop)
+
+
+def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2), boundary=None):
+    """Icons onto every B*.DAT of tiledir, written to outdir (touched tiles only). boundary:
+    a shapely geometry inside which the card's own icons (2011 restaurants, petrol stations,
+    hotels) are dropped first. Returns {tile: icons placed}."""
     import bg_osm
+    inside = None
+    if boundary is not None:
+        import shapely
+        from shapely.geometry import box
+        shapely.prepare(boundary)
+
+        def inside(lon, lat):
+            return shapely.contains_xy(boundary, lon, lat)
     os.makedirs(outdir, exist_ok=True)
-    report = {}
+    report, dropped = {}, {}
     for f in sorted(glob.glob(os.path.join(tiledir, 'B*.DAT'))):
         if f.endswith('.nosec4.DAT'):
             continue
@@ -175,17 +220,30 @@ def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2)):
         for level, (lon0, lat0, w, h), plain, store in bg_osm.tile_parcels(t, fmt):
             if level not in levels:
                 continue
-            if not any(lon0 <= p['lon'] < lon0 + w and lat0 <= p['lat'] < lat0 + h for p in icons):
+            touches = inside is not None and boundary.intersects(box(lon0, lat0, lon0 + w, lat0 + h))
+            if not touches and not any(lon0 <= p['lon'] < lon0 + w and lat0 <= p['lat'] < lat0 + h for p in icons):
                 continue
             rec = cb.parse_record(plain)
+            gone = strip_icons(rec, inside, lon0, lat0, w, h) if touches else 0
             k = place(rec, icons, lon0, lat0, w, h, level)
-            if k:
+            if k or gone:
                 store(cb.build_record(rec))
                 n += k
-        if n:
+                dropped[name] = dropped.get(name, 0) + gone
+        if n or dropped.get(name):
             open(os.path.join(outdir, name), 'wb').write(clarion_tile.write_tile(t))
             report[name] = n
+    if dropped:
+        print('card icons dropped inside the boundary: %s' % ', '.join('%s %d' % kv for kv in sorted(dropped.items())))
     return report
+
+
+def load_boundary(path):
+    """The area boundary from bg_osm.py extract's pickle."""
+    import pickle
+    from shapely import wkb
+    with open(path, 'rb') as f:
+        return wkb.loads(pickle.load(f)['inside'])
 
 
 def main(argv):
@@ -201,13 +259,15 @@ def main(argv):
     bbox = opt('--bbox')
     bbox = [float(v) for v in bbox.split(',')] if bbox else None
     fmt_name = opt('--format', 'x08-02')
+    boundary = opt('--boundary')
     plain = opt('--plain')
     plain = tuple(k for k in plain.split(',') if k) if plain is not None else PLAIN
     if argv[:1] == ['extract'] and len(argv) == 3:
         extract(argv[1], argv[2], chains, bbox, plain)
     elif argv[:1] == ['write'] and len(argv) == 4:
         import clarion_format
-        report = write_icons_area(json.load(open(argv[1])), argv[2], argv[3], clarion_format.get(fmt_name))
+        report = write_icons_area(json.load(open(argv[1])), argv[2], argv[3], clarion_format.get(fmt_name),
+                                  boundary=load_boundary(boundary) if boundary else None)
         print('icons placed: %s' % ', '.join('%s %d' % kv for kv in sorted(report.items())))
     else:
         raise SystemExit(__doc__)

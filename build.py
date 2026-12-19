@@ -452,7 +452,10 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         for c in cells:
             os.replace(os.path.join(outmap, c + '.DAT'), os.path.join(tiles_in, c + '.DAT'))
         with open(listed) as f:
-            report = map_icons.write_icons_area(json.load(f), tiles_in, outmap, P.fmt)
+            icons_list = json.load(f)
+        bg_pickle = j('bg.pickle')        # the background step's boundary: the 2011 icons inside it go
+        report = map_icons.write_icons_area(icons_list, tiles_in, outmap, P.fmt,
+                                            boundary=map_icons.load_boundary(bg_pickle) if os.path.exists(bg_pickle) else None)
         for c in cells:      # a tile without an icon goes back as it was
             if not os.path.exists(os.path.join(outmap, c + '.DAT')):
                 os.replace(os.path.join(tiles_in, c + '.DAT'), os.path.join(outmap, c + '.DAT'))

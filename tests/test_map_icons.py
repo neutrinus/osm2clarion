@@ -66,6 +66,22 @@ class TestPlace(unittest.TestCase):
         back = cb.parse_record(cb.build_record(rec))
         self.assertEqual(sum(s['type'] == cb.ICON for s in back['layers'][25]['shapes']), mi.PER_RECORD)
 
+    def test_strip_keeps_cameras_and_outside_icons(self):
+        rec = empty()
+        cam1 = cb.camera_service_record(1, 9, 101)
+        cb.add_point(rec, 0x0050, 100, 100, side=cam1)
+        cb.add_point(rec, cb.ICON, 200, 200, side=cb.emblem_entry(0x391))     # inside: goes
+        cam2 = cb.camera_service_record(2, 9, 102)
+        cb.add_point(rec, 0x0050, 300, 300, side=cam2)
+        cb.add_point(rec, cb.ICON, 1800, 1800, side=cb.emblem_entry(0x1cb))   # outside: stays
+        gone = mi.strip_icons(rec, lambda lon, lat: lon < 17.5, 17.0, 50.0, 1.0, 1.0)
+        self.assertEqual(gone, 1)
+        back = cb.parse_record(cb.build_record(rec))
+        sec = back['sections']['points']
+        got = [(sh['type'], sec[2 * sh['idx']:2 * sh['idx'] + 20 if sh['type'] == 0x50 else 2 * sh['idx'] + 12])
+               for sh in back['layers'][25]['shapes'] if 'idx' in sh]
+        self.assertEqual(got, [(0x50, cam1), (0x50, cam2), (cb.ICON, cb.emblem_entry(0x1cb))])
+
     def test_dedupe_keeps_the_node(self):
         got = mi.dedupe([dict(id='w5', code=1, rank=0, lat=50.0, lon=17.0),
                          dict(id='n9', code=1, rank=0, lat=50.0001, lon=17.0),
