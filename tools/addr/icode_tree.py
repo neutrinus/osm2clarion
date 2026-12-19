@@ -123,13 +123,22 @@ def list_len(d, off):
 
 
 def parse(d, base, off, size):
-    raw = bytes(d[base + off * 2:base + off * 2 + size * 2])
-    rows = ic.read_list(d, base + off * 2)
-    kids = [[r.off - base - off * 2, parse(d, base, r.roff, r.cnt) if (not r.nosub and r.cnt) else None]
-            for r in rows]
-    extra, p = [], sum(r.rlen * 2 for r in rows)
+    """The list at halfword offset off of the frame at base (size halfwords, its last
+    terminator included) and everything under it, as Nodes. Reads the row heads straight
+    from the bytes: the whole European file has 6.5 million rows."""
+    unpack = struct.unpack_from
+    start = base + off * 2
+    raw = bytes(d[start:start + size * 2])
+    kids, p = [], 0
+    while True:
+        rlen, nlen, roff, cnt = unpack('>HHIH', raw, p)
+        if nlen == 0:
+            break
+        kids.append([p, parse(d, base, roff, cnt) if not rlen & 0x8000 and cnt else None])
+        p += (rlen & 0x7fff) * 2
+    extra = []
     while p + 12 <= len(raw):
-        rlen, _nlen, roff, cnt = struct.unpack_from('>HHIH', raw, p)
+        rlen, _nlen, roff, cnt = unpack('>HHIH', raw, p)
         if rlen & ic.NOSUB:
             p += (rlen & 0x7fff) * 2
             continue

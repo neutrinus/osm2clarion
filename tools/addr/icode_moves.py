@@ -166,22 +166,32 @@ def apply(d, ordinal, nlabels, ops):
 class Remap:
     """Old ladders to new ones: a ladder under a moved row moves with it."""
 
-    def __init__(self, pairs=(), added=(), emptied=(), moved=()):
+    def __init__(self, pairs=(), added=(), emptied=(), moved=(), tree=None):
         self.pairs = sorted(((tuple(a), tuple(b)) for a, b in pairs), key=lambda t: -len(t[0]))
+        self.map = dict(self.pairs)
         self.emptied = {tuple(a) for a in emptied}
-        self.husks = {a for a, _ in self.pairs} | self.emptied
         self.added = [(tuple(a), n) for a, n in added]
         self.moved = {tuple(a): n for a, n in moved}         # new ladder: name of a moved row
+        # a tree written anew (icode_rebuild.py): every row, [ladder, name(, lat, lon)]; no
+        # old row survives as a husk, every old ladder is in pairs
+        self.tree = [(tuple(r[0]), r[1], tuple(r[2:4]) or None) for r in tree] if tree is not None else None
+        self.unmatched = set()       # old rows a rebuilt tree has no row of that name for
+        self.husks = set() if self.rebuilt else {a for a, _ in self.pairs} | self.emptied
+
+    @property
+    def rebuilt(self):
+        return self.tree is not None
 
     def __call__(self, ladder):
         lad = tuple(ladder)
-        for old, new in self.pairs:
-            if lad[:len(old)] == old:
-                return new + lad[len(old):]
+        for k in range(len(lad), 0, -1):     # the longest moved prefix
+            new = self.map.get(lad[:k])
+            if new is not None:
+                return new + lad[k:]
         return lad
 
     def __bool__(self):
-        return bool(self.pairs or self.added)
+        return bool(self.pairs or self.added or self.rebuilt)
 
     @classmethod
     def load(cls, icode_dir):
@@ -190,7 +200,10 @@ class Remap:
         if not icode_dir or not os.path.exists(p):
             return cls()
         m = json.load(open(p))
-        return cls(m.get('remap', ()), m.get('added', ()), m.get('emptied', ()), m.get('moved', ()))
+        r = cls(m.get('remap', ()), m.get('added', ()), m.get('emptied', ()), m.get('moved', ()),
+                m.get('tree') if m.get('rebuilt') else None)
+        r.unmatched = {tuple(a) for a in m.get('unmatched', ())}
+        return r
 
 
 def area_icode(icode_dir, card_ic):

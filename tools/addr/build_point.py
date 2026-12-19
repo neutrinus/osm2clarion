@@ -177,12 +177,63 @@ def moved_adm(names, remap):
     return out
 
 
+def rebuilt_adm(names, remap, codec='latin-1'):
+    """The ADM name records of a tree written anew (icode_rebuild.py): as the card has them,
+    a record for every row at the depths the frame lists (Poland: gminas and settlements),
+    none for a settlement named like its gmina (the gmina's record stands for it), in search
+    key order; a record in another language (CRACOVIE, GRUNBERG) follows its row where that
+    row was found again by name."""
+    parsed = [point_v5.adm_parse(r) for r in names]
+    depths = {d for d, _l, _m, _n in parsed}
+    deepest = max(depths)
+    named = {lad: n for lad, n, _ll in remap.tree}
+    out = []
+    for lad, name, _ll in remap.tree:
+        if len(lad) not in depths:
+            continue
+        if len(lad) == deepest and name == named[lad[:-1]].replace(' (GMINA)', ''):
+            continue
+        out.append(adm_new(lad, name.encode(codec, 'replace')))
+    for r, (d, lad, mid, _n) in zip(names, parsed):
+        old = struct.unpack('>%dH' % d, lad)
+        if mid != b'\0\x14' and old not in remap.unmatched:
+            out.append(r[:6] + struct.pack('>%dH' % d, *remap(old)) + r[6 + 2 * d:])
+    out.sort(key=lambda r: (point_v5.search_key(point_v5.adm_parse(r)[3].decode(codec)), point_v5.adm_parse(r)[1]))
+    return out
+
+
+def tree_settlements(remap, tile_recs, fmt, skipped, st):
+    """Settlement records (the destination of a city chosen on the keyboard) for every row of
+    a tree written anew that has coordinates, each on its nearest road."""
+    deepest = max(len(lad) for lad, _n, _ll in remap.tree)
+    out = []
+    for lad, name, ll in remap.tree:
+        if len(lad) != deepest or not ll:
+            continue
+        la, lo, y, x = addre_io.parcel_point(*ll)
+        got = link_refs(tile_recs, la, lo, x, y, ll[0], around=True)
+        if got is None:
+            skipped.append(dict(name=name, why='no road in or around its parcel'))
+            st['settlements without a road'] += 1
+            continue
+        refs, _fx, _fy, (gla, glo) = got
+        out.append(dict(name=name.encode(fmt.codec, 'replace'), levels=lad, category=point_v5.SETTLEMENT,
+                        subcategory=0xffff, lat=la, lon=lo, xw=0x800 | max(0, min(2047, round(x))),
+                        y=max(0, min(2047, round(y))), glat=gla, glon=glo, refs=refs, items=b'', address=b'',
+                        tel=(0xffff, 0xffff), flags=0x0c, tail=None))
+        st['settlements'] += 1
+    return out
+
+
 def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None):
     """A point_v5.Point-shaped object with the new content, and the stats. remap
     (icode_moves.Remap): rows moved or created in the area tree since the card was made."""
     fields = [point_v5.parse_name_record(r) for r in old.names]
     adm_names, adm_keys, adm_rows = old.adm_names, old.adm_keys, old.adm_rows
-    if remap:
+    if remap and remap.rebuilt:
+        adm_names = rebuilt_adm(old.adm_names, remap, fmt.codec)
+        rules = ()               # the tree has today's names
+    elif remap:
         for f in fields:
             f['levels'] = remap(f['levels'])
         adm_names = moved_adm(old.adm_names, remap)
@@ -201,10 +252,16 @@ def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None):
     if adm_names != old.adm_names:
         adm_keys, adm_rows = point_v5.adm_index(adm_names, fmt.codec)
     lang_of = {point_v5.parse_row(r)['name_idx']: point_v5.parse_row(r)['lang'] for r in old.rows}
-    ladder = Ladders(fields)
     recs: list[tuple[point_v5.NameRecord, int, str | None]] = []    # (record fields, language, phone)
     st = collections.Counter()
     skipped = []
+    if remap and remap.rebuilt:
+        towns = tree_settlements(remap, tile_recs, fmt, skipped, st)
+        recs += [(point_v5.NameRecord(**f), point_v5.LANG_LOCAL, None) for f in towns]
+        fields = []
+        ladder = Ladders(towns)
+    else:
+        ladder = Ladders(fields)
     for i, f in enumerate(fields):
         if f['category'] != point_v5.SETTLEMENT:
             continue

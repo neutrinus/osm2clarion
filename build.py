@@ -267,7 +267,8 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
     signs = {c: j(c + '.signs.json') for c in cells}
     addr_dir, inter_dir, point_dir, ev_dir, frway_dir = j('addr'), j('inter'), j('point'), j('ev'), j('frway')
     icode_dir = j('icode')
-    want_icode = bool(P.raw.get('addr', {}).get('renames') or P.raw.get('addr', {}).get('moves'))
+    want_icode = bool(P.raw.get('addr', {}).get('renames') or P.raw.get('addr', {}).get('moves')
+                      or P.raw.get('addr', {}).get('tree'))
     icode_arg = ['--icode', icode_dir] if want_icode else []      # the addr steps read the area tree it wrote
     addr_area = addr_area or area
     if addr_area not in areas:
@@ -535,9 +536,10 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells], '--shapes', *[shapes[c] for c in cells])
 
     def icode():
-        """The card's area tree with today's units: rows the card lacks ([addr] moves: new
-        municipalities and counties, rows moved under them, appended so no row moves) and the
-        names [addr] renames gives. The addr, inter, point, ev and frway steps read it."""
+        """The card's area tree with today's units: written anew from OSM ([addr.tree],
+        tree_osm.py + icode_rebuild.py), or the card's with the rows it lacks ([addr] moves:
+        new municipalities and counties, rows moved under them, appended so no row moves) and
+        the names [addr] renames gives. The addr, inter, point, ev and frway steps read it."""
         if os.path.isdir(icode_dir):
             shutil.rmtree(icode_dir)
         if not want_icode:
@@ -546,6 +548,12 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         same_base()
         os.makedirs(icode_dir)
         cfg = P.raw['addr']
+        if cfg.get('tree'):
+            # the whole tree from OSM: renames and moves are not needed
+            spec = os.path.join(icode_dir, 'tree.json')
+            run(tool('addr/tree_osm.py'), need_osm(), spec, '--profile', prof)
+            run(tool('addr/icode_rebuild.py'), base, icode_dir, '--iso', str(P.country), '--spec', spec)
+            return
         with open(os.path.join(icode_dir, 'renames.json'), 'w') as f:
             json.dump(cfg.get('renames', []), f, ensure_ascii=False)
         moves = []

@@ -99,63 +99,20 @@ place_streets = true    # addr:place is the street of an address with no addr:st
 # whole-Poland file joins 68.8% (2026-12).
 joined = 0.65
 box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
-# Municipalities and counties renamed since the 2011 card (OSM teryt boundaries, 2026-12),
-# written into the card's area tree and city keyboard (tools/addr/icode_rename.py) and into
-# POINT's settlements and ADM frame, the list the city keyboard shows (build_point.py). Gmina Slupsk (now Redzikowo)
-# needs more room than its row has: its chain moves to the end of the frame, and the frames
-# after it move down when the frame has no slack left.
-renames = [
-    { old = "POWIAT JELENIOGORSKI", new = "POWIAT KARKONOSKI", tier = 2 },
-    { old = "CZYZEW-OSADA", new = "CZYZEW" },
-    { old = "KAKOLEWNICA WSCHODNIA", new = "KAKOLEWNICA", tier = 3 },
-    { old = "SITKOWKA-NOWINY", new = "NOWINY", tier = 3 },
-    { old = "SLUPIA (KONECKA)", new = "SLUPIA KONECKA", tier = 3 },
-    { old = "STARGARD SZCZECINSKI", new = "STARGARD" },
-    { old = "STARGARD SZCZECINSKI (GMINA)", new = "STARGARD (GMINA)", tier = 3 },
-    { old = "NOWE MIASTO LUBAWSKIE (GMINA)", new = "BRATIAN", tier = 3 },
-    { old = "WABRZEZNO (GMINA)", new = "RYNSK", tier = 3 },
-    { old = "SLUPSK", new = "REDZIKOWO", tier = 3, parent = "POWIAT SLUPSKI" },
-]
-# Units the 2011 card has no row for (tools/addr/icode_moves.py): a new row goes to the end of its
-# parent's list and the rows named move under it, so no row already there changes its place. The
-# villages are those of the card whose position lies inside the unit's OSM boundary (2026-12):
-# gmina Szczawa (relation 18498825) and Grabowka (18498121), both 2023; Walbrzych a city county
-# again (2013); gmina Ostrowice abolished (2019), split between Drawsko Pomorskie and Zlocieniec.
-
-[[addr.moves]]
-to = ["WOJ. MALOPOLSKIE", "POWIAT LIMANOWSKI", "SZCZAWA"]
-rows = [
-    ["WOJ. MALOPOLSKIE", "POWIAT LIMANOWSKI", "KAMIENICA", "SZCZAWA"],
-]
-
-[[addr.moves]]
-to = ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "GRABOWKA"]
-rows = [
-    ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "SUPRASL", "GRABOWKA"],
-    ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "SUPRASL", "ZASCIANKI"],
-]
-
-[[addr.moves]]
-to = ["WOJ. DOLNOSLASKIE", "WALBRZYCH"]
-rows = [
-    ["WOJ. DOLNOSLASKIE", "POWIAT WALBRZYSKI", "WALBRZYCH"],
-]
-
-[[addr.moves]]
-to = ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "DRAWSKO POMORSKIE"]
-rows = [
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "BORNE"],
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "OSTROWICE"],
-]
-
-[[addr.moves]]
-to = ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "ZLOCIENIEC"]
-rows = [
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "CHLEBOWO"],
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "GRONOWO"],
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "NOWE WOROWO"],
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "SIECINO"],
-    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "SMOLDZECINO"],
+# The whole area tree from OSM (tools/addr/tree_osm.py, icode_rebuild.py): voivodeships, counties
+# and gminas from the teryt:terc codes of the boundaries, settlements from place=city/town/village
+# and hamlet nodes inside each gmina, so the tree has today's units and names (no [addr] renames
+# or [[addr.moves]] needed). The old ladders in the card's own files follow it through moves.json.
+[addr.tree]
+code = "teryt:terc"
+prefix = [2, 4, 7]
+places = ["city", "town", "village", "hamlet"]
+merge_km = 3.0
+twin = { suffix = " (GMINA)", code_end = "2" }   # a rural gmina named like the town beside it
+tiers = [
+    { level = 4, strip = ["^WOJEWODZTWO "], format = "WOJ. {name}" },
+    { level = 6 },
+    { level = 7, strip = ["^(GMINA|MIASTO) "] },
 ]
 
 [targets]
