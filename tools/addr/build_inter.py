@@ -35,6 +35,7 @@ import clarion_format  # noqa: E402
 import clarion_profile  # noqa: E402
 import fatread  # noqa: E402
 import icode_io  # noqa: E402
+import icode_moves  # noqa: E402
 import inter_io  # noqa: E402
 import shape_index  # noqa: E402
 from addr_resolve import code_rc  # noqa: E402
@@ -94,7 +95,8 @@ def tile_nodes(path, colon=None):
 class Ladders:
     """The ladder a street has at a point, from the card's own intersection records."""
 
-    def __init__(self, inter):
+    def __init__(self, inter, remap=None):
+        """remap: icode_moves.Remap of a tree that has had rows moved."""
         import numpy as np
         from shapely import STRtree, points
         self.np = np
@@ -107,6 +109,8 @@ class Ladders:
                     continue
                 p = point_ll(s['la'], s['lo'], s['x'], s['y'])
                 for name, lv in ((f['name'], f['levels']), (s['name'], s['levels'])):
+                    if remap:
+                        lv = remap(lv)
                     named[name].append((p, lv))
                     pts.append(p)
                     lvs.append(lv)
@@ -191,6 +195,7 @@ def main():
     ap.add_argument('--profile', required=True)
     ap.add_argument('--card', required=True, help='the base card image; read for ICODE001.DAT and its INTER file')
     ap.add_argument('--tiles', nargs='+', required=True)
+    ap.add_argument('--icode', help="the icode step's folder: its moves.json moves the factory ladders")
     ap.add_argument('--roads', help='roads.json of the rebuilt roads: its names with a colon keep it')
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
@@ -208,7 +213,7 @@ def main():
     for t in a.tiles:
         for k, v in tile_nodes(t, colon).items():
             nodes[k] |= v
-    keys, rows, firsts, seconds, st = build(nodes, Ladders(old), fmt.codec)
+    keys, rows, firsts, seconds, st = build(nodes, Ladders(old, icode_moves.Remap.load(a.icode)), fmt.codec)
     if not firsts:
         raise SystemExit('no two named roads meet in the tiles')
     out = inter_io.assemble(old.prefix, old.df, keys, rows, firsts, seconds, ordinal, fmt.deflate, packed=old.packed)

@@ -35,6 +35,7 @@ import clarion_bg  # noqa: E402
 import clarion_profile  # noqa: E402
 import fatread  # noqa: E402
 import icode_io  # noqa: E402
+import icode_moves  # noqa: E402
 import inter_io  # noqa: E402
 import point_v5  # noqa: E402
 import poi_point  # noqa: E402
@@ -73,10 +74,11 @@ def point_ll(la, lo, x, y):
 class Ladders:
     """The ladder at a point: that of the nearest record in the card's own POINT file."""
 
-    def __init__(self, fields):
+    def __init__(self, fields, remap=None):
+        """remap: icode_moves.Remap of a tree that has had rows moved."""
         from shapely import STRtree, points
         fields = [f for f in fields if code_rc(f['lat'], f['lon']) is not None]    # sub-parcel records have no row and column
-        self.lvs = [f['levels'] for f in fields]
+        self.lvs = [remap(f['levels']) if remap else f['levels'] for f in fields]
         at = [point_ll(f['lat'], f['lon'], f['xw'] & 0x7ff, f['y']) for f in fields]
         self.plane = addr_links.Plane([lon for _, lon in at], [lat for lat, _ in at])
         self.tree = STRtree(self.plane.points([lon for _, lon in at], [lat for lat, _ in at]))
@@ -139,24 +141,65 @@ def upper_areas(ic, iso):
     return out
 
 
-def build(old, pois, tile_recs, fmt, rules=(), upper=None):
-    """A point_v5.Point-shaped object with the new content, and the stats."""
+def adm_new(ladder, name, lang=20):
+    """An ADM name record: u16 halfwords, depth, 1, name halfwords, ff, ladder, the 2 bytes
+    after it (00 14 on all but 49 of POINT021's 26,222: the local language), name."""
+    nm = name + b'\0' * (len(name) % 2)
+    body = bytes((len(ladder), 1, len(nm) // 2, 0xff)) + struct.pack('>%dHH' % len(ladder), *ladder, lang) + nm
+    return struct.pack('>H', (2 + len(body)) // 2) + body
+
+
+def moved_adm(names, remap):
+    """The ADM name records with icode_moves.py's moves: ladders moved, none for a row left
+    empty, a record for each row it created at a depth the frame lists (gminas and
+    settlements), in name order."""
+    import bisect
+    out = []
+    for r in names:
+        depth, lad, mid, name = point_v5.adm_parse(r)
+        if struct.unpack('>%dH' % depth, lad) in remap.emptied:
+            continue            # nothing under it any more: the city keyboard should not offer it
+        new = remap(struct.unpack('>%dH' % depth, lad))
+        assert len(new) == depth, 'a move to another tier: %s' % name
+        out.append(r[:6] + struct.pack('>%dH' % depth, *new) + r[6 + 2 * depth:])
+    depths = {point_v5.adm_parse(r)[0] for r in names}
+    listed = {struct.unpack('>%dH' % d, lad) for d, lad, _m, _n in map(point_v5.adm_parse, names)}
+    extra = [(lad, name) for lad, name in remap.added if len(lad) in depths]
+    # a settlement the factory lists through its gmina's record (OSTROWICE, the only village of
+    # that name in gmina Ostrowice, has no record of its own) needs one once that gmina is gone
+    for old, new in remap.pairs:
+        if old[:-1] in remap.emptied and old not in listed and new in remap.moved and len(new) in depths:
+            extra.append((new, remap.moved[new]))
+    for lad, name in extra:
+        nm = name.encode('latin-1')
+        at = bisect.bisect([point_v5.adm_parse(r)[3] for r in out], nm)
+        out.insert(at, adm_new(lad, nm))
+    return out
+
+
+def build(old, pois, tile_recs, fmt, rules=(), upper=None, remap=None):
+    """A point_v5.Point-shaped object with the new content, and the stats. remap
+    (icode_moves.Remap): rows moved or created in the area tree since the card was made."""
     fields = [point_v5.parse_name_record(r) for r in old.names]
     adm_names, adm_keys, adm_rows = old.adm_names, old.adm_keys, old.adm_rows
+    if remap:
+        for f in fields:
+            f['levels'] = remap(f['levels'])
+        adm_names = moved_adm(old.adm_names, remap)
     if rules:
         # names renamed since the card was made: the settlements and the ADM frame (the city
         # keyboard and the area names shown beside a match), whose index is rebuilt
         def lad(b):
             return tuple(struct.unpack('>%dH' % (len(b) // 2), b))
-        area = {**(upper or {}), **{lad(a[1]): a[3] for a in map(point_v5.adm_parse, old.adm_names)}}
+        area = {**(upper or {}), **{lad(a[1]): a[3] for a in map(point_v5.adm_parse, adm_names)}}
         for f in fields:
             new = renamed(point_v5.text(f['name']), tuple(f['levels']), rules, area) if f['category'] == point_v5.SETTLEMENT else None
             if new is not None:
                 f['name'] = new
         adm_names = [point_v5.adm_record(r, new) if (new := renamed(point_v5.adm_parse(r)[3], lad(point_v5.adm_parse(r)[1]), rules, area))
-                     else r for r in old.adm_names]
-        if adm_names != old.adm_names:
-            adm_keys, adm_rows = point_v5.adm_index(adm_names, fmt.codec)
+                     else r for r in adm_names]
+    if adm_names != old.adm_names:
+        adm_keys, adm_rows = point_v5.adm_index(adm_names, fmt.codec)
     lang_of = {point_v5.parse_row(r)['name_idx']: point_v5.parse_row(r)['lang'] for r in old.rows}
     ladder = Ladders(fields)
     recs: list[tuple[point_v5.NameRecord, int, str | None]] = []    # (record fields, language, phone)
@@ -252,6 +295,7 @@ def main():
     ap.add_argument('--card', required=True, help='the base card image; read for ICODE001.DAT and its POINT file')
     ap.add_argument('--pois', required=True, help="extract_pois.py's output")
     ap.add_argument('--tiles', nargs='+', required=True)
+    ap.add_argument('--icode', help="the icode step's folder: its area tree and moves.json in place of the card's")
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
     fmt = P.fmt
@@ -259,7 +303,7 @@ def main():
     if not fmt.refer_v5:
         raise SystemExit('profile %s is format %s; this writes X08-02 POINT files only' % (P.name, fmt.name))
     with fatread.Fat32(a.card) as fs:
-        ic, _ = card_file(fs, '/REFER001/ICODE001.DAT')
+        ic, remap = icode_moves.area_icode(a.icode, card_file(fs, '/REFER001/ICODE001.DAT')[0])
         ordinal = icode_io.iso_ordinal(ic, P.country)
         name = 'POINT%03d.DAT' % (ordinal + 1)
         factory, packed = card_file(fs, '/REFER001/' + name)
@@ -268,7 +312,7 @@ def main():
         raise SystemExit('%s on the card is area %d, not country %d (ordinal %d)' % (name, old.area, P.country, ordinal))
     pois = json.load(open(a.pois))
     tile_recs = poi_point.road_tile_records(a.tiles)
-    new, st, skipped = build(old, pois, tile_recs, fmt, rules, upper_areas(ic, P.country) if rules else None)
+    new, st, skipped = build(old, pois, tile_recs, fmt, rules, upper_areas(ic, P.country) if rules else None, remap)
     out = point_v5.assemble(new, fmt.deflate)
     back = point_v5.Point(out)
     assert (back.keys, back.rows, back.names, back.infos) == (new.keys, new.rows, new.names, new.infos)

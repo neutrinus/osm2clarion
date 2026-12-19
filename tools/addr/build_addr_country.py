@@ -57,6 +57,7 @@ import frames  # noqa: E402
 import icode_io  # noqa: E402
 import osm_roads  # noqa: E402
 import shape_index  # noqa: E402
+import icode_moves  # noqa: E402
 import settle  # noqa: E402
 
 MAX_NUMBER = 9999      # a longer house number is a mistagged postcode or phone number
@@ -282,13 +283,13 @@ def print_municipality_counts(label, keys):
     print('%s by boundary: %d, by fallback: %d' % (label, hits, total - hits))
 
 
-def by_settlement(P, ic, factory, found, fmt, municipalities, osm):
+def by_settlement(P, ic, factory, found, fmt, municipalities, osm, remap=None):
     """(places, names, report lines) for a whole country, each address placed by settle.py.
     places(rows) gives each row its ((town, ladder), ...): its own settlement, then the
     others that list its links."""
     fold = settle.folder(fmt)
-    tree, _ = settle.area_tree(ic, P.country, fmt.codec)
-    recs = settle.factory_records(factory, fmt, tree)
+    tree, _ = settle.area_tree(ic, P.country, fmt.codec, skip=remap.husks if remap else ())
+    recs = settle.factory_records(factory, fmt, tree, remap)
     S = settle.Settler(tree, recs, municipalities.names, fold, town_first=bool(P.raw['addr'].get('town_first')))
     names = {k: {i: n for n, i in s.items()} for k, (_, s) in tree.items()}
 
@@ -343,6 +344,7 @@ def main():
     ap.add_argument('--shapes', nargs='+', required=True)
     ap.add_argument('--pbf', required=True)
     ap.add_argument('--addresses', help='the register CSV; [data] addresses when left out')
+    ap.add_argument('--icode', help="the icode step's folder: its area tree (ICODE001.DAT, moves.json) in place of the card's")
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
     fmt = P.fmt
@@ -352,7 +354,7 @@ def main():
     municipality = area.get('municipality')
     addresses = a.addresses or P.resolve(P.raw.get('data', {}).get('addresses'))
     with fatread.Fat32(a.card) as fs:
-        ic, _ = card_file(fs, '/REFER001/ICODE001.DAT')
+        ic, remap = icode_moves.area_icode(a.icode, card_file(fs, '/REFER001/ICODE001.DAT')[0])
         ordinal = icode_io.iso_ordinal(ic, P.country)
         labels = icode_io.iso_entry(ic, ordinal)[1]
         name = 'ADDRE%03d.DAT' % (ordinal + 1)
@@ -405,7 +407,7 @@ def main():
         assert municipalities is not None
         print('%s: ordinal %d, area %s placed by the factory street file, %d levels, DATA VERSION %s'
               % (name, ordinal, a.area, len(labels), version))
-        places, names, lines = by_settlement(P, ic, old, found, fmt, municipalities, osm)
+        places, names, lines = by_settlement(P, ic, old, found, fmt, municipalities, osm, remap)
         trim('settled')
         if osm:
             print_municipality_counts('OSM addresses', (r['svf'] for r in found))

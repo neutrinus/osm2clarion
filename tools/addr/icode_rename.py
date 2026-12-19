@@ -8,23 +8,25 @@ has CZYZEW-OSADA, STARGARD SZCZECINSKI and POWIAT JELENIOGORSKI. Every file that
 row does it by index, so a rename keeps the tree's shape and nothing else moves:
 
 - a name that fits the row's name field is written into it, NUL-padded;
-- a longer one rewrites the row's whole chain (its siblings) at the end of the language's
-  frame, in the slack before the next frame: the parent row's offset and size move with it,
-  and the chains under it get their back-link to it. The frame's size in the volume table
-  grows; nothing else in the file changes.
+- a longer one makes the row longer. The frame is written back whole in the depth-first
+  order the unit needs (icode_tree.py; moving only the changed list to the end of the frame
+  made the unit restart when a county list moved), and the frames after one that grew move
+  down by whole 0x800 sectors.
 
 A rule is {"old": NAME, "new": NAME} with optional "tier" (1 = the country's first tier
 under it, e.g. a voivodeship) and "parent" (the name of the row above). Every language
 frame is searched, so a name the frame spells in its own language (BRESLAU) is left alone.
 
-The city keyboard reads its own copy of the names, ICADMnnn.DAT (nnn as ADDREnnn: the
-country's ordinal + 1): rows of the same form, each list sorted by name. There a name is
-renamed in place only where it fits and the list stays sorted around it; the others are
-reported and left (tier and parent are not checked there).
+ICADMnnn.DAT (nnn as ADDREnnn: the country's ordinal + 1) holds the same tree for the one
+country, in frames of the same form (its POI genre frames sit between them), and is renamed
+the same way. rename_rows (--icadm on a bare file) is the older in-place rename of it: only
+where the new name fits and the list stays sorted around it.
 
     icode_rename.py ICODE001.DAT OUT.DAT --iso 616 --rules renames.json
     icode_rename.py ICADM021.DAT OUT.DAT --rules renames.json --icadm
-    icode_rename.py CARD.img OUTDIR --iso 616 --rules renames.json    # both, as the card stores them, plus card.json
+    icode_rename.py CARD.img OUTDIR --iso 616 --rules renames.json [--moves moves.json]
+        # both, as the card stores them, plus card.json; --moves first gives the tree the units
+        # it lacks (icode_moves.py) and writes moves.json for the steps that read the tree
 """
 import json
 import os
@@ -33,6 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import icode_io as ic
+import icode_tree
 
 VOLUME = 0x800 + 6 * 13          # the slot that points at the area frames' table
 
@@ -71,78 +74,30 @@ def matches(rule, name, tier, parent):
             and rule.get('parent', parent) == parent)
 
 
-def rename(d, iso, rules):
-    """(new bytes, [(language, tier, old, new, how)]) with rules applied in every frame."""
-    d = bytearray(d)
+def rename(d, iso, rules, ordinal=None):
+    """(new bytes, [(language, tier, old, new, how)]) with rules applied in every frame, each
+    frame written back whole in depth-first order (icode_tree.py). ICADM has no ISO table of
+    its own: give the country's ordinal in ICODE."""
+    order = ic.iso_ordinal(d, iso) if ordinal is None else ordinal
     done = []
-    order = ic.iso_ordinal(d, iso)
-    for k in range(len(frame_table(d))):
-        frames = frame_table(d)
-        entry, lang, base, tot = frames[k]
-        limit = frames[k + 1][2] if k + 1 < len(frames) else len(d)
-        top = ic.read_list(d, base)
-        country = top[order]
-        grow = []            # (parent row offset, chain offset, {row index: new name})
 
-        def walk(row, tier, parent_name):
-            if row.nosub or not row.cnt:
+    def edit(top, lang):
+        def walk(node, i, tier, parent_name):
+            sub = node.kids[i][1]
+            if sub is None:
                 return
-            off = base + row.roff * 2
-            kids = ic.read_list(d, off)
-            longer = {}
-            for i, r in enumerate(kids):
-                nm = name_of(r)
+            for k in range(len(sub.kids)):
+                nm = sub.name(k)
                 rule = next((x for x in rules if matches(x, nm, tier, parent_name)), None)
                 if rule:
-                    new = rule['new'].encode('utf-8')
-                    if len(new) <= r.nlen * 2:
-                        d[r.off + 12:r.off + 12 + r.nlen * 2] = new + bytes(r.nlen * 2 - len(new))
-                        done.append((lang, tier, nm, rule['new'], 'in place'))
-                    else:
-                        longer[i] = rule['new']
-                walk(r, tier + 1, nm)
-            if longer:
-                grow.append((row.off, off, longer))
-
-        walk(country, 1, name_of(country))
-        end = base + tot * 2
-        for prow, off, longer in grow:
-            kids = ic.read_list(d, off)
-            tail = bytes(d[off + sum(r.rlen * 2 for r in kids):chain_end(d, off)])
-            new_roff = (end - base) // 2
-            body = b''
-            for i, r in enumerate(kids):
-                if i in longer:
-                    nm = longer[i].encode('utf-8')
-                    nm += b'\0' * (-len(nm) % 2)
-                    body += struct.pack('>HHIHH', (len(nm) // 2 + 6) | (ic.NOSUB if r.nosub else 0), len(nm) // 2,
-                                        r.roff, r.cnt, r.idx) + nm
-                    done.append((lang, None, name_of(r), longer[i], 'chain moved'))
-                else:
-                    body += bytes(d[r.off:r.off + r.rlen * 2])
-            chain = body + tail
-            if end + len(chain) > limit:
-                # no room before the next frame: the frames after this one move down by whole
-                # 0x800 sectors (rows address their frame relatively; only the frame table
-                # holds where a frame starts)
-                pad = -(-(end + len(chain) - limit) // 0x800) * 0x800
-                d[limit:limit] = bytes(pad)
-                for e2, _l2, base2, _t2 in frame_table(d)[k + 1:]:
-                    nb = base2 + pad
-                    struct.pack_into('>I', d, e2 + 2, ((nb // 0x800) << 8) | ((nb % 0x800) // 0x100))
-                limit += pad
-                done.append((lang, None, '', '', 'frames after moved by %#x' % pad))
-            d[end:end + len(chain)] = chain
-            struct.pack_into('>IH', d, prow + 4, new_roff, len(chain) // 2)
-            for r in kids:           # the chains under it link back to it
-                if not r.nosub and r.cnt:
-                    p = chain_end(d, base + r.roff * 2) - 12
-                    assert struct.unpack_from('>HHI', d, p) == (ic.TERM, 0, 0xffffffff), 'odd back-link'
-                    struct.pack_into('>I', d, p + 8, new_roff)
-            end += len(chain)
-        if end != base + tot * 2:
-            struct.pack_into('>I', d, entry + 6, (end - base) // 2)
-    return bytes(d), done
+                    new = rule['new'].encode('latin-1')
+                    width = ic.read_row(sub.raw, sub.kids[k][0]).nlen * 2
+                    sub.rename(k, new)
+                    done.append((lang, tier, nm, rule['new'], 'in place' if len(new) <= width else 'longer row'))
+                walk(sub, k, tier + 1, nm)
+        cn, ci = icode_tree.country(top, order)
+        walk(cn, ci, 1, cn.name(ci))
+    return icode_tree.edit_frames(d, edit), done
 
 
 def row_at(d, p):
@@ -213,16 +168,16 @@ def selftest():
     rules = [{'old': 'CZYZEW-OSADA', 'new': 'CZYZEW', 'tier': 1},
              {'old': 'SLUPSK', 'new': 'REDZIKOWO', 'tier': 1, 'parent': 'POLAND'}]
     new, done = rename(bytes(d), 616, rules)
-    assert sorted(x[4] for x in done) == ['chain moved', 'chain moved', 'in place', 'in place'], done
+    assert sorted(x[4] for x in done) == ['in place', 'in place', 'longer row', 'longer row'], done
     for _e, lang, base, tot in frame_table(new):
         country = ic.read_list(new, base)[0]
         tier1 = ic.children(new, base, country)
         assert [name_of(r) for r in tier1] == ['REDZIKOWO', 'CZYZEW'], [name_of(r) for r in tier1]
         assert [name_of(r) for r in ic.children(new, base, tier1[0])] == ['SLUPSK']      # the leaf keeps its name
         assert [name_of(r) for r in ic.children(new, base, tier1[1])] == ['KOBYLNICA']
-        assert base + country.roff * 2 >= base + 0x100 and tot * 2 > 0x100            # moved past the old end
         leaves = base + tier1[0].roff * 2
         assert struct.unpack_from('>I', new, chain_end(new, leaves) - 4)[0] == country.roff     # back-link follows
+        assert tier1[0].roff > country.roff                         # depth-first: below its parent's list
     def row(name, field=None, flags=0):
         f = name.ljust(field or len(name) + (len(name) & 1), b'\0')
         return struct.pack('>HHIHH', flags | (12 + len(f)) // 2, len(f) // 2, 0, 0, 0) + f
@@ -239,7 +194,7 @@ def main(argv):
     if '--selftest' in argv:
         return selftest()
     src, dest = argv[0], argv[1]
-    rules = json.load(open(argv[argv.index('--rules') + 1]))
+    rules = json.load(open(argv[argv.index('--rules') + 1])) if '--rules' in argv else []
     if '--icadm' in argv:
         new, found = rename_rows(open(src, 'rb').read(), rules)
         with open(dest, 'wb') as f:
@@ -255,6 +210,8 @@ def main(argv):
     else:               # a card image: its REFER001/ICODE001.DAT, written to the folder dest as the card stores it
         import card_pack
         import fatread
+        import icode_moves
+
         def read(fs, name):
             try:
                 return fs.read('/REFER001/' + name), False
@@ -262,13 +219,31 @@ def main(argv):
                 return card_pack.unwrap(fs.read('/REFER001/%s.cmp' % name), fs.read('/REFER001/%s.ind' % name)), True
         with fatread.Fat32(src) as fs:
             data, packed = read(fs, 'ICODE001.DAT')
-            adm_name = 'ICADM%03d.DAT' % (ic.iso_ordinal(data, iso) + 1)
+            ordinal = ic.iso_ordinal(data, iso)
+            adm_name = 'ICADM%03d.DAT' % (ordinal + 1)
             try:
                 adm, adm_packed = read(fs, adm_name)
             except FileNotFoundError:
                 adm = None
-        new, done = rename(data, iso, rules)
         os.makedirs(dest, exist_ok=True)
+        new, new_adm = data, adm
+        if '--moves' in argv:
+            # units the card has no row for first (icode_moves.py), then the names
+            ops, remap, added, emptied = icode_moves.plan(data, ordinal, json.load(open(argv[argv.index('--moves') + 1])))
+            nlabels = len(ic.iso_entry(data, ordinal)[1])
+            new = icode_moves.apply(data, ordinal, nlabels, ops)
+            if adm is not None:
+                new_adm = icode_moves.apply(adm, ordinal, nlabels, ops)
+            with open(os.path.join(dest, 'moves.json'), 'w') as f:
+                json.dump({'remap': remap, 'added': added, 'emptied': emptied,
+                           'moved': sorted(icode_moves.plan.names.items())}, f)
+            for a, b in remap:
+                print('moved %s -> %s' % (a, b))
+            for a, nm in added:
+                print('new row %s %s' % (a, nm))
+            for a in emptied:
+                print('left empty %s' % (a,))
+        new, done = rename(new, iso, rules)
         files, index = {}, {}
 
         def put(name, blob, packed):
@@ -284,9 +259,10 @@ def main(argv):
                 files['REFER001/%s.%s' % (name, x)] = '%s.%s' % (name, x)
         put('ICODE001.DAT', new, packed)
         if adm is not None:
-            new_adm, found = rename_rows(adm, rules)
-            for p, old, nm, how in found:
-                print('%s %#x: %s -> %s (%s)' % (adm_name, p, old, nm, how))
+            # the city keyboard's copy: the same tree for the one country, renamed the same way
+            new_adm, adm_done = rename(new_adm, iso, rules, ordinal)
+            for lang, _tier, old, nm, how in adm_done:
+                print('%s language %d: %s -> %s (%s)' % (adm_name, lang, old, nm, how))
             if new_adm != adm:
                 put(adm_name, new_adm, adm_packed)
         with open(os.path.join(dest, 'card.json'), 'w') as f:

@@ -40,6 +40,7 @@ import clarion_profile  # noqa: E402
 import fatread  # noqa: E402
 import frway_io  # noqa: E402
 import icode_io  # noqa: E402
+import icode_moves  # noqa: E402
 import point_v5  # noqa: E402
 import poi_point  # noqa: E402
 import shape_index  # noqa: E402
@@ -167,6 +168,7 @@ def main():
     ap.add_argument('--card', required=True, help='the base card image')
     ap.add_argument('--ramps', required=True, help="extract_frway.py's output")
     ap.add_argument('--tiles', nargs='+', required=True, help='the rebuilt level-1 tiles, named by their cell')
+    ap.add_argument('--icode', help="the icode step's folder: its moves.json moves the factory ladders")
     ap.add_argument('--shapes', nargs='+', required=True, help="the roads step's sidecars of those tiles")
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
@@ -194,7 +196,7 @@ def main():
         with open(p) as f:
             links.update(way_links([json.load(f)], ways))
     boxes = [clarion_profile.cell_box(Path(t).name.split('.')[0]) for t in a.tiles]
-    routes, st, skipped = build(ramps, Ladders(fields), poi_point.road_tile_records(a.tiles), links,
+    routes, st, skipped = build(ramps, Ladders(fields, icode_moves.Remap.load(a.icode)), poi_point.road_tile_records(a.tiles), links,
                                 template.routes, boxes)
     if not routes:
         raise SystemExit('no ramp lands on a road of these tiles')

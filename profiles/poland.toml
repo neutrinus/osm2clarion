@@ -103,8 +103,7 @@ box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
 # written into the card's area tree and city keyboard (tools/addr/icode_rename.py) and into
 # POINT's settlements and ADM frame, the list the city keyboard shows (build_point.py). Gmina Slupsk (now Redzikowo)
 # needs more room than its row has: its chain moves to the end of the frame, and the frames
-# after it move down when the frame has no slack left. Grabowka, Szczawa (2023) and Walbrzych as a
-# county (2013) have no row: their addresses go to the row they belonged to.
+# after it move down when the frame has no slack left.
 renames = [
     { old = "POWIAT JELENIOGORSKI", new = "POWIAT KARKONOSKI", tier = 2 },
     { old = "CZYZEW-OSADA", new = "CZYZEW" },
@@ -116,6 +115,47 @@ renames = [
     { old = "NOWE MIASTO LUBAWSKIE (GMINA)", new = "BRATIAN", tier = 3 },
     { old = "WABRZEZNO (GMINA)", new = "RYNSK", tier = 3 },
     { old = "SLUPSK", new = "REDZIKOWO", tier = 3, parent = "POWIAT SLUPSKI" },
+]
+# Units the 2011 card has no row for (tools/addr/icode_moves.py): a new row goes to the end of its
+# parent's list and the rows named move under it, so no row already there changes its place. The
+# villages are those of the card whose position lies inside the unit's OSM boundary (2026-12):
+# gmina Szczawa (relation 18498825) and Grabowka (18498121), both 2023; Walbrzych a city county
+# again (2013); gmina Ostrowice abolished (2019), split between Drawsko Pomorskie and Zlocieniec.
+
+[[addr.moves]]
+to = ["WOJ. MALOPOLSKIE", "POWIAT LIMANOWSKI", "SZCZAWA"]
+rows = [
+    ["WOJ. MALOPOLSKIE", "POWIAT LIMANOWSKI", "KAMIENICA", "SZCZAWA"],
+]
+
+[[addr.moves]]
+to = ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "GRABOWKA"]
+rows = [
+    ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "SUPRASL", "GRABOWKA"],
+    ["WOJ. PODLASKIE", "POWIAT BIALOSTOCKI", "SUPRASL", "ZASCIANKI"],
+]
+
+[[addr.moves]]
+to = ["WOJ. DOLNOSLASKIE", "WALBRZYCH"]
+rows = [
+    ["WOJ. DOLNOSLASKIE", "POWIAT WALBRZYSKI", "WALBRZYCH"],
+]
+
+[[addr.moves]]
+to = ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "DRAWSKO POMORSKIE"]
+rows = [
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "BORNE"],
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "OSTROWICE"],
+]
+
+[[addr.moves]]
+to = ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "ZLOCIENIEC"]
+rows = [
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "CHLEBOWO"],
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "GRONOWO"],
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "NOWE WOROWO"],
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "SIECINO"],
+    ["WOJ. ZACHODNIOPOMORSKIE", "POWIAT DRAWSKI", "OSTROWICE", "SMOLDZECINO"],
 ]
 
 [targets]
