@@ -76,8 +76,9 @@ def rename(d, iso, rules):
     d = bytearray(d)
     done = []
     order = ic.iso_ordinal(d, iso)
-    frames = frame_table(d)
-    for k, (entry, lang, base, tot) in enumerate(frames):
+    for k in range(len(frame_table(d))):
+        frames = frame_table(d)
+        entry, lang, base, tot = frames[k]
         limit = frames[k + 1][2] if k + 1 < len(frames) else len(d)
         top = ic.read_list(d, base)
         country = top[order]
@@ -121,7 +122,16 @@ def rename(d, iso, rules):
                     body += bytes(d[r.off:r.off + r.rlen * 2])
             chain = body + tail
             if end + len(chain) > limit:
-                raise SystemExit('language %d: no room after the frame for a moved chain (%d bytes)' % (lang, len(chain)))
+                # no room before the next frame: the frames after this one move down by whole
+                # 0x800 sectors (rows address their frame relatively; only the frame table
+                # holds where a frame starts)
+                pad = -(-(end + len(chain) - limit) // 0x800) * 0x800
+                d[limit:limit] = bytes(pad)
+                for e2, _l2, base2, _t2 in frame_table(d)[k + 1:]:
+                    nb = base2 + pad
+                    struct.pack_into('>I', d, e2 + 2, ((nb // 0x800) << 8) | ((nb % 0x800) // 0x100))
+                limit += pad
+                done.append((lang, None, '', '', 'frames after moved by %#x' % pad))
             d[end:end + len(chain)] = chain
             struct.pack_into('>IH', d, prow + 4, new_roff, len(chain) // 2)
             for r in kids:           # the chains under it link back to it

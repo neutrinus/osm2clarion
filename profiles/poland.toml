@@ -102,7 +102,8 @@ box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
 # Municipalities and counties renamed since the 2011 card (OSM teryt boundaries, 2026-12),
 # written into the card's area tree and city keyboard (tools/addr/icode_rename.py) and into
 # POINT's settlements and ADM frame, the list the city keyboard shows (build_point.py). Gmina Slupsk (now Redzikowo)
-# needs a longer name than its row holds and stays; Grabowka, Szczawa (2023) and Walbrzych as a
+# needs more room than its row has: its chain moves to the end of the frame, and the frames
+# after it move down when the frame has no slack left. Grabowka, Szczawa (2023) and Walbrzych as a
 # county (2013) have no row: their addresses go to the row they belonged to.
 renames = [
     { old = "POWIAT JELENIOGORSKI", new = "POWIAT KARKONOSKI", tier = 2 },
@@ -114,6 +115,7 @@ renames = [
     { old = "STARGARD SZCZECINSKI (GMINA)", new = "STARGARD (GMINA)", tier = 3 },
     { old = "NOWE MIASTO LUBAWSKIE (GMINA)", new = "BRATIAN", tier = 3 },
     { old = "WABRZEZNO (GMINA)", new = "RYNSK", tier = 3 },
+    { old = "SLUPSK", new = "REDZIKOWO", tier = 3, parent = "POWIAT SLUPSKI" },
 ]
 
 [targets]

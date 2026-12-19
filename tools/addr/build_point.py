@@ -21,6 +21,7 @@ import argparse
 import collections
 import json
 import math
+import struct
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,28 +107,54 @@ def link_refs(tile_recs, la, lo, x, y, lat, around=False):
     return None if best is None else best[1:]
 
 
-def renamed(name, depth, rules):
-    """The new name a rule ([addr] renames: old, new, optional tier = ladder depth - 1)
-    gives a settlement or area name, or None."""
+def renamed(name, ladder, rules, area_names):
+    """The new name a rule ([addr] renames: old, new, optional tier = ladder depth - 1 and
+    parent = the area one level up) gives a settlement or area name, or None. area_names:
+    {ladder: name} of the ADM frame."""
     for r in rules:
-        if r['old'].encode('latin-1') == name and ('tier' not in r or r['tier'] + 1 == depth):
-            return r['new'].encode('latin-1')
+        if r['old'].encode('latin-1') != name or ('tier' in r and r['tier'] + 1 != len(ladder)):
+            continue
+        if 'parent' in r and area_names.get(tuple(ladder[:-1])) != r['parent'].encode('latin-1'):
+            continue
+        return r['new'].encode('latin-1')
     return None
 
 
-def build(old, pois, tile_recs, fmt, rules=()):
+def upper_areas(ic, iso):
+    """{ladder: name} of a country's voivodeships and counties in ICODE001.DAT (its local-language
+    area frame): a ladder step is a row's place among its siblings."""
+    import icode_rename
+    frames = icode_rename.frame_table(ic)
+    _e, _lang, base, _tot = next((f for f in frames if f[1] == 20), frames[0])    # 20: the local-language frame (POLSKA)
+    country = icode_io.read_list(ic, base)[icode_io.iso_ordinal(ic, iso)]
+    out = {}
+
+    def walk(row, ladder, depth):
+        if depth > 2 or row.nosub or not row.cnt:
+            return
+        for k, r in enumerate(icode_io.read_list(ic, base + row.roff * 2)):
+            out[ladder + (k,)] = icode_rename.name_of(r).encode('latin-1', 'replace')
+            walk(r, ladder + (k,), depth + 1)
+    walk(country, (country.idx,), 1)
+    return out
+
+
+def build(old, pois, tile_recs, fmt, rules=(), upper=None):
     """A point_v5.Point-shaped object with the new content, and the stats."""
     fields = [point_v5.parse_name_record(r) for r in old.names]
     adm_names, adm_keys, adm_rows = old.adm_names, old.adm_keys, old.adm_rows
     if rules:
         # names renamed since the card was made: the settlements and the ADM frame (the city
         # keyboard and the area names shown beside a match), whose index is rebuilt
+        def lad(b):
+            return tuple(struct.unpack('>%dH' % (len(b) // 2), b))
+        area = {**(upper or {}), **{lad(a[1]): a[3] for a in map(point_v5.adm_parse, old.adm_names)}}
         for f in fields:
-            new = renamed(point_v5.text(f['name']), len(f['levels']), rules) if f['category'] == point_v5.SETTLEMENT else None
+            new = renamed(point_v5.text(f['name']), tuple(f['levels']), rules, area) if f['category'] == point_v5.SETTLEMENT else None
             if new is not None:
                 f['name'] = new
-        adm_names = [point_v5.adm_record(r, new) if (new := renamed(point_v5.adm_parse(r)[3], r[2], rules)) else r
-                     for r in old.adm_names]
+        adm_names = [point_v5.adm_record(r, new) if (new := renamed(point_v5.adm_parse(r)[3], lad(point_v5.adm_parse(r)[1]), rules, area))
+                     else r for r in old.adm_names]
         if adm_names != old.adm_names:
             adm_keys, adm_rows = point_v5.adm_index(adm_names, fmt.codec)
     lang_of = {point_v5.parse_row(r)['name_idx']: point_v5.parse_row(r)['lang'] for r in old.rows}
@@ -241,7 +268,7 @@ def main():
         raise SystemExit('%s on the card is area %d, not country %d (ordinal %d)' % (name, old.area, P.country, ordinal))
     pois = json.load(open(a.pois))
     tile_recs = poi_point.road_tile_records(a.tiles)
-    new, st, skipped = build(old, pois, tile_recs, fmt, rules)
+    new, st, skipped = build(old, pois, tile_recs, fmt, rules, upper_areas(ic, P.country) if rules else None)
     out = point_v5.assemble(new, fmt.deflate)
     back = point_v5.Point(out)
     assert (back.keys, back.rows, back.names, back.infos) == (new.keys, new.rows, new.names, new.infos)
