@@ -106,9 +106,30 @@ def link_refs(tile_recs, la, lo, x, y, lat, around=False):
     return None if best is None else best[1:]
 
 
-def build(old, pois, tile_recs, fmt):
+def renamed(name, depth, rules):
+    """The new name a rule ([addr] renames: old, new, optional tier = ladder depth - 1)
+    gives a settlement or area name, or None."""
+    for r in rules:
+        if r['old'].encode('latin-1') == name and ('tier' not in r or r['tier'] + 1 == depth):
+            return r['new'].encode('latin-1')
+    return None
+
+
+def build(old, pois, tile_recs, fmt, rules=()):
     """A point_v5.Point-shaped object with the new content, and the stats."""
     fields = [point_v5.parse_name_record(r) for r in old.names]
+    adm_names, adm_keys, adm_rows = old.adm_names, old.adm_keys, old.adm_rows
+    if rules:
+        # names renamed since the card was made: the settlements and the ADM frame (the city
+        # keyboard and the area names shown beside a match), whose index is rebuilt
+        for f in fields:
+            new = renamed(point_v5.text(f['name']), len(f['levels']), rules) if f['category'] == point_v5.SETTLEMENT else None
+            if new is not None:
+                f['name'] = new
+        adm_names = [point_v5.adm_record(r, new) if (new := renamed(point_v5.adm_parse(r)[3], r[2], rules)) else r
+                     for r in old.adm_names]
+        if adm_names != old.adm_names:
+            adm_keys, adm_rows = point_v5.adm_index(adm_names, fmt.codec)
     lang_of = {point_v5.parse_row(r)['name_idx']: point_v5.parse_row(r)['lang'] for r in old.rows}
     ladder = Ladders(fields)
     recs: list[tuple[point_v5.NameRecord, int, str | None]] = []    # (record fields, language, phone)
@@ -182,7 +203,7 @@ def build(old, pois, tile_recs, fmt):
         cats=[((old.area, c), *full_keys(lambda f, c=c: f['category'] == c)) for c in cats],
         subs=[((old.area, *cs), *full_keys(lambda f, cs=cs: (f['category'], f['subcategory']) == cs)) for cs in subs],
         near=[], adm_head=old.adm_head, adm_df=old.adm_df,
-        adm_keys=old.adm_keys, adm_rows=old.adm_rows, adm_names=old.adm_names)
+        adm_keys=adm_keys, adm_rows=adm_rows, adm_names=adm_names)
     for c in cats:
         seen, items = set(), []
         for i, f in enumerate(fields):
@@ -207,6 +228,7 @@ def main():
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
     fmt = P.fmt
+    rules = P.raw.get('addr', {}).get('renames') or []
     if not fmt.refer_v5:
         raise SystemExit('profile %s is format %s; this writes X08-02 POINT files only' % (P.name, fmt.name))
     with fatread.Fat32(a.card) as fs:
@@ -219,7 +241,7 @@ def main():
         raise SystemExit('%s on the card is area %d, not country %d (ordinal %d)' % (name, old.area, P.country, ordinal))
     pois = json.load(open(a.pois))
     tile_recs = poi_point.road_tile_records(a.tiles)
-    new, st, skipped = build(old, pois, tile_recs, fmt)
+    new, st, skipped = build(old, pois, tile_recs, fmt, rules)
     out = point_v5.assemble(new, fmt.deflate)
     back = point_v5.Point(out)
     assert (back.keys, back.rows, back.names, back.infos) == (new.keys, new.rows, new.names, new.infos)

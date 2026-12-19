@@ -137,3 +137,22 @@ class Layout(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestAdmRename(unittest.TestCase):
+    @staticmethod
+    def rec(name, ladder):
+        nm = name + b'\0' * (len(name) % 2)
+        body = bytes([len(ladder), 1, len(nm) // 2, 0xff]) + struct.pack('>%dH' % len(ladder), *ladder) + b'\0\x14' + nm
+        return struct.pack('>H', (2 + len(body)) // 2) + body
+
+    def test_rename_rekeys_the_frame(self):
+        names = [self.rec(b'CZYZEW', (20, 6, 5, 3, 2)), self.rec(b'CZYZEW-OSADA', (20, 9, 14, 1)),
+                 self.rec(b'CZYZEW SIEDLISKA', (20, 9, 14, 1, 1))]
+        keys, rows = point_v5.adm_index(names)
+        self.assertEqual([k[0] for k in keys], [b'CZYZEW', b'CZYZEW O', b'CZYZEW S', b'O', b'S'])
+        self.assertEqual(rows[keys[3][1]][-6:], struct.pack('>HI', point_v5.LATER, 1))
+        new = point_v5.adm_record(names[1], b'CZYZEW')
+        self.assertEqual(point_v5.adm_parse(new), (4, struct.pack('>4H', 20, 9, 14, 1), b'\0\x14', b'CZYZEW'))
+        keys, rows = point_v5.adm_index([names[0], new, names[2]])
+        self.assertEqual([(k[0], k[2]) for k in keys], [(b'CZYZEW', 2), (b'CZYZEW ', 1), (b'S', 1)])
