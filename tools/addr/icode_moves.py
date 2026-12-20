@@ -177,6 +177,7 @@ class Remap:
         self.tree = [(tuple(r[0]), r[1], tuple(r[2:4]) or None) for r in tree] if tree is not None else None
         self.unmatched = set()       # old rows a rebuilt tree has no row of that name for
         self.own_names = None
+        self.spell = {}              # ladder: the name with its own letters (moves.json "spell")
         self.husks = set() if self.rebuilt else {a for a, _ in self.pairs} | self.emptied
 
     @property
@@ -208,6 +209,7 @@ class Remap:
         # spec gave none (the frames keep the card's)
         r.own_names = {tuple(a): {int(k): v for k, v in t.items()} for a, t in m['own_names']} \
             if 'own_names' in m else None
+        r.spell = {tuple(a): d for a, d in m.get('spell', [])}
         return r
 
 

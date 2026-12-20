@@ -47,6 +47,28 @@ def own_spelling(name):
     return ''.join(out).strip()
 
 
+def spelled(name):
+    """The name in capitals with its own letters (ŁÓDŹ): what a card with list_letters shows."""
+    return unicodedata.normalize('NFC', name or '').upper().strip()
+
+
+def spelled_like(name, folded, tier=None):
+    """spelled(name) cut and formatted as unit_name/fold cut `folded`, or None where it does
+    not fold to `folded` letter for letter (nothing to show then but the folded name)."""
+    d = spelled(name)
+    f = ''.join(c if c.isascii() else fold(c) for c in d)
+    if len(f) != len(d):
+        return None
+    for pat in (tier or {}).get('strip', []):
+        m = re.search(pat, f)
+        if m:
+            f, d = f[:m.start()] + f[m.end():], d[:m.start()] + d[m.end():]
+    f, d = f.strip(), d.strip()
+    if tier:
+        f, d = tier.get('format', '{name}').format(name=f), tier.get('format', '{name}').format(name=d)
+    return d if f == folded and d != folded else None
+
+
 def unit_name(name, tier):
     n = fold(name)
     for pat in tier.get('strip', []):
@@ -62,10 +84,14 @@ def build_spec(units, places, cfg):
     merge = cfg.get('merge_km', 3.0)
     twin = cfg.get('twin', {})
     names = [{} for _ in tiers]
+    shown = [{} for _ in tiers]               # code: the name with its own letters, where it differs
     for level, code, name in units:
         for t, tier in enumerate(tiers):
             if str(level) == str(tier['level']) and len(code) >= prefix[t]:
-                names[t][code[:prefix[t]]] = unit_name(name, tier)
+                names[t][code[:prefix[t]]] = n = unit_name(name, tier)
+                d = spelled_like(name, n, tier)
+                if d:
+                    shown[t][code[:prefix[t]]] = d
     # a twin suffix where a parent holds two units of one name
     for t in range(1, len(tiers)):
         byp = collections.defaultdict(list)
@@ -76,12 +102,15 @@ def build_spec(units, places, cfg):
             for c in codes:
                 if count[names[t][c]] > 1 and twin and t == len(tiers) - 1 and c.endswith(tuple(twin.get('code_end', ''))):
                     names[t][c] += twin['suffix']
+                    if c in shown[t]:
+                        shown[t][c] += twin['suffix']
     rank = {k: i for i, k in enumerate(kinds)}
     rows = collections.defaultdict(list)
     middle = collections.defaultdict(list)
     langs = cfg.get('languages', {})          # frame language code: OSM name:xx suffix
     translate = set(cfg.get('translate', []))
     own = {}                                  # (unit code, folded name): {frame language: name}
+    place_shown = {}                          # (unit code, folded name): the name with its own letters
     for kind, name, lat, lon, code, *more in sorted(places, key=lambda p: rank.get(p[0], len(kinds))):
         if not code or not name:
             continue
@@ -98,7 +127,10 @@ def build_spec(units, places, cfg):
                for m, a, b in rows[code]):
             continue
         rows[code].append([n, round(lat, 6), round(lon, 6)])
-    spec, own_rows = {}, []
+        d = spelled_like(name, n)
+        if d:
+            place_shown.setdefault((code, n), d)
+    spec, own_rows, spell = {}, [], []
     low = len(tiers) - 1
     for code, n in sorted(names[low].items()):
         parents = [names[t].get(code[:prefix[t]]) for t in range(low)]
@@ -114,6 +146,15 @@ def build_spec(units, places, cfg):
         for p in parents:
             node = node.setdefault(p, {})
         node[n] = sorted(here)
+        # the names with their own letters (ŁÓDŹ for LODZ), by names path
+        codes = [code[:prefix[t]] for t in range(low)] + [code]
+        for t, c in enumerate(codes):
+            if c in shown[t]:
+                spell.append([parents[:t] + ([n] if t == low else [parents[t]]), shown[t][c]])
+        for row in here:
+            d = place_shown.get((code, row[0]))
+            if d:
+                spell.append([parents + [n, row[0]], d])
         # a place known by its own name in other languages (BRESLAU, CRACOVIE): the place,
         # and the gmina and county named like it
         for row in here:
@@ -125,6 +166,11 @@ def build_spec(units, places, cfg):
                 own_rows.append([parents + [n], got])
             if parents[-1] == row[0]:
                 own_rows.append([parents, got])
+    if spell:
+        seen = {}
+        for path, d in spell:
+            seen.setdefault(tuple(path), d)
+        spec['_spell'] = [[list(p), d] for p, d in sorted(seen.items())]
     if langs:
         spec['_names'] = own_rows        # other languages come from OSM, even where none is named
     return spec
@@ -195,6 +241,13 @@ def selftest():
     assert s['_names'] == [[['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
                            [['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
                            [['WOJ. DOLNOSLASKIE', 'WALBRZYCH'], {5: 'WALDENBURG'}]], s['_names']
+    sp = {tuple(p): d for p, d in s['_spell']}
+    assert sp[('WOJ. DOLNOSLASKIE',)] == 'WOJ. DOLNOŚLĄSKIE', sp
+    assert sp[('WOJ. DOLNOSLASKIE', 'POWIAT WALBRZYSKI', 'GLUSZYCA')] == 'GŁUSZYCA', sp
+    assert sp[('WOJ. DOLNOSLASKIE', 'POWIAT WALBRZYSKI', 'GLUSZYCA', 'LOMNICA')] == 'ŁOMNICA', sp
+    assert sp[('WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH', 'WALBRZYCH')] == 'WAŁBRZYCH', sp
+    assert ('WOJ. DOLNOSLASKIE', 'POWIAT STARGARDZKI', 'STARGARD') not in sp, sp   # nothing to show
+    assert spelled_like('Boguszów-Gorce', 'BOGUSZOW-GORCE') == 'BOGUSZÓW-GORCE'
     assert own_spelling('Cracóvia') == 'CRACÓVIA' and own_spelling('Łódź') == 'LÓDZ'
     print('tree_osm selftest OK')
     return 0
@@ -215,7 +268,7 @@ def main(argv):
     spec = build_spec(units, places, cfg)
     with open(a.out, 'w') as f:
         json.dump(spec, f, ensure_ascii=False)
-    level, counts = [{k: v for k, v in spec.items() if k != '_names'}], []
+    level, counts = [{k: v for k, v in spec.items() if not k.startswith('_')}], []
     for _ in cfg['tiers']:
         level = [v for d in level for v in d.values()]
         counts.append(len(level))

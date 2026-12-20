@@ -32,6 +32,7 @@ sys.path.insert(0, str(TOOLS / 'addr'))
 import addr_links  # noqa: E402
 import addre_io  # noqa: E402
 import clarion_bg  # noqa: E402
+import clarion_format  # noqa: E402
 import clarion_profile  # noqa: E402
 import fatread  # noqa: E402
 import icode_io  # noqa: E402
@@ -227,7 +228,7 @@ def rebuilt_adm(names, remap, codec='latin-1'):
             continue
         if len(lad) == deepest and name == named[lad[:-1]].replace(' (GMINA)', ''):
             continue
-        out.append(adm_new(lad, name.encode(codec, 'replace')))
+        out.append(adm_new(lad, clarion_format.list_text(remap.spell.get(lad, name)).encode(codec, 'replace')))
     if remap.own_names is not None:
         # other languages from the tree (OSM name:de and the like), by the same rule
         for lad, langs in remap.own_names.items():
@@ -261,7 +262,7 @@ def tree_settlements(remap, tile_recs, fmt, skipped, st):
             st['settlements without a road'] += 1
             continue
         refs, _fx, _fy, (gla, glo) = got
-        out.append(dict(name=name.encode(fmt.codec, 'replace'), levels=lad, category=point_v5.SETTLEMENT,
+        out.append(dict(name=fmt.text(remap.spell.get(lad, name)), levels=lad, category=point_v5.SETTLEMENT,
                         subcategory=0xffff, lat=la, lon=lo, xw=0x800 | max(0, min(2047, round(x))),
                         y=max(0, min(2047, round(y))), glat=gla, glon=glo, refs=refs, items=b'', address=b'',
                         tel=(0xffff, 0xffff), flags=0x0c, tail=None))
