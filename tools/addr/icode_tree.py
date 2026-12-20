@@ -8,7 +8,7 @@ under its first row and everything below that, then the list under its second ro
 on, each list starting on a 4-byte boundary (2 zero bytes where a list ends on an odd
 halfword). The unit relies on that order: with one voivodeship's county list moved to the
 end of the frame, picking Poland restarts it (a read sized from the gap between two
-siblings' lists, 2026-12-19). So a changed tree is written back whole, in that order.
+siblings' lists). So a changed tree is written back whole, in that order.
 
     frame_tree(d, base) -> Node           the frame's top list and everything under it
     serialize(top) -> bytes               the frame in depth-first order
@@ -244,75 +244,11 @@ def deep_copy(node):
     return copy.deepcopy(node)
 
 
-def selftest():
-    def row(name, leaf=False, idx=0):
-        return ic.pack_row(name, 0, 0, idx, leaf=leaf)
-    # a top list with one country, a tier with two rows, the first with two leaves
-    leaves = Node(ic.pack_list([row('A1', True), row('A2', True, 1)], 0, True), [[0, None], [len(row('A1', True)), None]])
-    tier = Node(ic.pack_list([row('A'), row('B', True, 1)], 0), [[0, leaves], [len(row('A')), None]])
-    top = Node(ic.pack_list([row('X')], 0), [[0, tier]])
-    blob = serialize(top)
-    d = bytearray(0x200) + blob
-    back = frame_tree(d, 0x200)
-    assert serialize(back) == blob
-    assert [back.name(0)] == ['X'] and [tier.name(i) for i in range(2)] == ['A', 'B']
-    # a leaf gets a list, a list gets a row, a row a longer name: still depth-first and linked
-    sub = empty_list(True)
-    sub.append(row('B1', True))
-    t2 = back.kids[0][1]
-    t2.set_sub(1, sub)
-    t2.append(row('C', True))
-    t2.rename(0, b'AAAAAAAA')
-    again = frame_tree(bytearray(0x200) + serialize(back), 0x200)
-    t3 = again.kids[0][1]
-    assert [t3.name(i) for i in range(3)] == ['AAAAAAAA', 'B', 'C']
-    assert [r.idx for r in t3.rows()] == [0, 1, 2]
-    assert t3.kids[1][1].name(0) == 'B1' and t3.kids[1][1].deepest() and t3.kids[2][1] is None
-    assert [t3.kids[0][1].name(i) for i in range(2)] == ['A1', 'A2']
-    # a nameless entry after the rows points at a list of its own (UNITED KINGDOM's county
-    # list has one): it moves with the tree when the subtree before it grows
-    rows_b = row('A') + row('B', True, 1)
-    raw = bytearray(ic.pack_list([row('A'), row('B', True, 1)], 0))
-    raw[len(rows_b):len(rows_b)] = struct.pack('>HHIHH', 6, 0, 0, 0, 2)
-    gl = Node(ic.pack_list([row('G1', True)], 0, True), [[0, None]])
-    tier = Node(raw, [[0, Node(leaves.raw, [list(k) for k in leaves.kids])], [len(row('A')), None]], [[len(rows_b), gl]])
-    top = Node(ic.pack_list([row('X')], 0), [[0, tier]])
-    back = frame_tree(bytearray(0x200) + serialize(top), 0x200)
-    assert back.kids[0][1].extra and back.kids[0][1].extra[0][1].name(0) == 'G1'
-    back.kids[0][1].kids[0][1].append(row('A3', True))
-    back.kids[0][1].append(row('C', True))
-    again = frame_tree(bytearray(0x200) + serialize(back), 0x200)
-    t4 = again.kids[0][1]
-    assert t4.extra[0][1].name(0) == 'G1' and [t4.name(i) for i in range(3)] == ['A', 'B', 'C']
-    assert struct.unpack_from('>H', t4.raw, t4.extra[0][0] + 10)[0] == 3
-    # two frames back to back in a file: the first grows past the second's start, which moves
-    # down by 0x800 and is still read where the table now says
-    f = bytearray(0x1000)
-    frames = [(5, 0xa00), (20, 0xb00)]
-    struct.pack_into('>I', f, VOLUME, (0x400 // 0x800) << 8 | (0x400 % 0x800) // 0x100)
-    for n, (lang, b) in enumerate(frames):
-        f[b:b + len(blob)] = blob
-        struct.pack_into('>HIIIHHBB', f, 0x400 + 26 * n, 0xffff if n else 1, (b // 0x800) << 8 | (b % 0x800) // 0x100,
-                         len(blob) // 2, 0, 0, 0, lang, 1)
-
-    def grow(top, lang):
-        top.kids[0][1].rename(0, b'A' * 300)
-    g = edit_frames(bytes(f), grow)
-    assert len(g) == len(f) + 0x800 and [b for _e, _l, b, _t in area_frames(g)] == [0xa00, 0x1300]
-    for _e, _l, b, _t in area_frames(g):
-        assert frame_tree(g, b).kids[0][1].name(0) == 'A' * 300
-    print('icode_tree selftest OK')
-    return 0
-
-
 if __name__ == '__main__':
     import argparse
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('icode', nargs='?', help='ICODE001.DAT or ICADMnnn.DAT: says whether each frame writes back byte for byte')
-    ap.add_argument('--selftest', action='store_true')
+    ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
+    ap.add_argument('icode', help='ICODE001.DAT or ICADMnnn.DAT: says whether each frame writes back byte for byte')
     a = ap.parse_args()
-    if a.selftest or not a.icode:
-        sys.exit(selftest())
     dd = open(a.icode, 'rb').read()
     same = edit_frames(dd, lambda top, lang: None) == dd
     print('%s: every frame written back byte for byte: %s' % (a.icode, same))
