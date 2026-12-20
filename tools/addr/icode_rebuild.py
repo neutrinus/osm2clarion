@@ -55,11 +55,12 @@ def spec_rows(spec):
 
 
 def spec_points(spec):
-    """{name: [(lat, lon), ...]} of a deepest-level list, in card order within a name."""
+    """{name: [positions, ...]} of a deepest-level list, in card order within a name: each entry's
+    (lat, lon) pairs, its own first and then those of the namesakes merged into it."""
     out = collections.defaultdict(list)
     for e in spec:
         if not isinstance(e, str) and len(e) > 2 and e[1] is not None:
-            out[e[0]].append((e[1], e[2]))
+            out[e[0]].append(tuple((e[i], e[i + 1]) for i in range(1, len(e) - 1, 2)))
     return out
 
 
@@ -161,7 +162,7 @@ def build_node(rows, deepest_at, depth, names_for, terminator=lambda lad: True):
 
 
 def new_points(spec, ordinal):
-    """{ladder: (lat, lon)} of the deepest rows the spec gives coordinates for."""
+    """{ladder: ((lat, lon), ...)} of the deepest rows the spec gives coordinates for."""
     out = {}
 
     def walk(spec, prefix):
@@ -190,7 +191,8 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None, isos=None, twin=''):
     if isos is None and countries:
         isos = {o: ic.iso_entry(d, o)[0] for o in range(struct.unpack_from('>HH', d, ic.ISO_TABLE)[1])}
     rows = spec_rows(spec)
-    pts = new_points(spec, ordinal)
+    places = new_points(spec, ordinal)
+    pts = {lad: p[0] for lad, p in places.items()}      # a row's own position, for matching old rows
 
     under = collections.defaultdict(list)
     for lad, ll in pts.items():
@@ -278,7 +280,7 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None, isos=None, twin=''):
         if names and isos:
             rename_countries(top, {i: clarion_format.list_text(names[isos[r.idx]]).encode('latin-1', 'replace')
                                    for i, r in enumerate(top.rows()) if isos.get(r.idx) in names})
-    return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts, own, spell)
+    return icode_tree.edit_frames(d, edit), pairs, (new_tree, places, own, spell)
 
 
 def rename_countries(top, names):
@@ -309,7 +311,7 @@ def moves_json(pairs, new, ordinal):
     def walk(t, prefix, path):
         for k, (n, s) in enumerate(t or []):
             lad = prefix + (k,)
-            rows.append([list(lad), n] + list(pts.get(lad, ())))
+            rows.append([list(lad), n] + [v for ll in pts.get(lad, ()) for v in ll])
             if path + (n,) in spell:
                 shown.append([list(lad), spell[path + (n,)]])
             if own and own.get(path + (n,)):
