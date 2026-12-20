@@ -92,12 +92,16 @@ class Node:
         struct.pack_into('>H', self.raw, p, struct.unpack_from('>H', self.raw, p)[0] & 0x7fff)
         self.kids[i][1] = sub
 
-    def rename(self, i, name):
-        """Row i under another name; a longer one makes the row (and the list) longer."""
+    def rename(self, i, name, width=None):
+        """Row i under another name; a longer one makes the row (and the list) longer.
+        width: the field's bytes (at least the name's), else it keeps its own."""
         p = self.kids[i][0]
         r = ic.read_row(self.raw, p)
         nm = name + b'\0' * (-len(name) % 2)
-        if len(nm) <= r.nlen * 2:
+        if width is not None:
+            assert width % 2 == 0 and width >= len(nm), (name, width)
+            nm = nm.ljust(width, b'\0')
+        elif len(nm) <= r.nlen * 2:
             nm = nm.ljust(r.nlen * 2, b'\0')     # the field keeps its width, as the card has it
         head = struct.pack('>HHIHH', (len(nm) // 2 + 6) | (ic.NOSUB if r.nosub else 0), len(nm) // 2, r.roff, r.cnt, r.idx)
         old = r.rlen * 2

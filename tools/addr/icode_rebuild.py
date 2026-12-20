@@ -271,13 +271,30 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None, isos=None):
             return node is None or node.deepest()
         pn.kids[pi][1] = build_node(rows, nlabels - 1, 1, names_for, terminator)
         pn.set_sub(pi, pn.kids[pi][1])
-        for i, r in enumerate(top.rows()):
-            # the countries of this frame in the profile's spelling (the Polish menus in the
-            # Italian slot: POLSKA, SŁOWACJA); a longer name makes the list longer
-            name = countries.get(lang, {}).get(isos.get(r.idx) if isos else None)
-            if name:
-                top.rename(i, clarion_format.list_text(name).encode('latin-1', 'replace'))
+        names = countries.get(lang)
+        if names:
+            rename_countries(top, {i: clarion_format.list_text(names[isos[r.idx]]).encode('latin-1', 'replace')
+                                   for i, r in enumerate(top.rows()) if isos.get(r.idx) in names})
     return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts, own, spell)
+
+
+def rename_countries(top, names):
+    """The country rows named in {index: name bytes} renamed, the list keeping its length:
+    the card's other files (another country's ICADMnnn) point into a frame's tree by offset,
+    so the trees after the country list must not move (a longer list made the unit answer
+    "no data" for another country). Each field becomes as wide as its name needs and the
+    last row takes up the rest, as tools/icode_names.py in OSM2Leaf does."""
+    end = top.rows_end()
+    rows = top.rows()
+    want = {i: names.get(i, r.field.split(b'\0')[0]) for i, r in enumerate(rows)}
+    need = {i: len(n) + len(n) % 2 for i, n in want.items()}
+    last = len(rows) - 1
+    rest = end - sum(12 + need[i] for i in range(last))
+    if rest - 12 < need[last]:
+        raise ValueError('country names %d bytes longer than the list holds' % (need[last] - rest + 12))
+    for i in range(len(rows)):
+        top.rename(i, want[i], need[i] if i < last else rest - 12)
+    assert top.rows_end() == end
 
 
 def moves_json(pairs, new, ordinal):
