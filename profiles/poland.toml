@@ -110,7 +110,6 @@ box = [49.0, 54.9, 14.1, 24.2]   # lat_min, lat_max, lon_min, lon_max
 code = "teryt:terc"
 prefix = [2, 4, 7]
 places = ["city", "town", "village", "hamlet"]
-merge_km = 3.0
 twin = { suffix = " (GMINA)", code_end = "2" }   # a rural gmina named like the town beside it
 # Other language frames of the card (5 German, 4 French, 2 English, 7 Italian, 10 Dutch,
 # 6 Spanish, 8 Portuguese): a city's own name there from OSM name:xx (BRESLAU, VARSOVIE),
