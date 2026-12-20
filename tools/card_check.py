@@ -1840,8 +1840,8 @@ def seam_only(x, y, part=None):
 
 def lev_outside_cells(card, base, squares, redrawn: 'set[int] | frozenset[int]' = frozenset()):
     """Slots of LEV3456R.DAT outside the cells that differ between two read files: [(section, level, row, slot)].
-    The levels in `redrawn` are left out: the background step draws level 6, one record for the
-    whole card, from OSM (bg_osm.apply_l6), so it differs on every card built with it."""
+    The levels in `redrawn` are left out: with [build] background_level6 the background step draws
+    level 6, one record for the whole card, from OSM (bg_osm.apply_l6), so it differs on every such card."""
     import road_strip
     diff = []
     for sa, sb in zip(card['sections'], base['sections']):
@@ -1865,7 +1865,7 @@ def lev_outside_cells(card, base, squares, redrawn: 'set[int] | frozenset[int]' 
 
 def check_area_untouched(card_img, base_img, cells, redrawn: 'set[int] | frozenset[int]' = frozenset()):
     """In area mode only the cells' tiles, and the coarse parcels over them, may differ from the
-    base card, and the LEV3456R levels in `redrawn` (level 6 when the background step ran)."""
+    base card, and the LEV3456R levels in `redrawn` (level 6 with [build] background_level6)."""
     import fatread
     import road_strip
 
@@ -2081,7 +2081,7 @@ def main(argv):
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--base', help='the card an area-mode build started from: run the rules against it, and no others')
     ap.add_argument('--cells', default='', help='road cells the card must carry, comma-separated')
-    ap.add_argument('--redrawn', default='', help='with --base: LEV3456R levels the build drew whole from OSM (6 when the background step ran), comma-separated')
+    ap.add_argument('--redrawn', default='', help='with --base: LEV3456R levels the build drew whole from OSM (6 with [build] background_level6), comma-separated')
     args = ap.parse_args(argv)
 
     report = {}

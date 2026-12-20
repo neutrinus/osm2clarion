@@ -683,5 +683,25 @@ class TestOldNamesAndBorder(unittest.TestCase):
         self.assertIn(6, bg_osm.MIN_AREA)
 
 
+class TestLevel6(unittest.TestCase):
+    def test_level_6_only_when_asked(self):
+        class A:
+            levels, level6 = None, False
+        d = b'not a LEV3456R file'
+        called = []
+        real = bg_osm.apply_l6
+        bg_osm.apply_l6 = lambda areas, d, fmt, st: called.append(1) or d
+        real_file = bg_osm.apply_file
+        bg_osm.apply_file = lambda areas, d, fmt, lev=False, jobs=1: (d, bg_osm.new_stats())
+        try:
+            bg_osm.apply_lev(A(), d, None)
+            self.assertEqual(called, [])
+            A.level6 = True
+            bg_osm.apply_lev(A(), d, None)
+            self.assertEqual(called, [1])
+        finally:
+            bg_osm.apply_l6, bg_osm.apply_file = real, real_file
+
+
 def bg_encode_line(typ, pts):
     return [bg_osm.Shape(type=typ, ref=0xffff, pts=pts)]

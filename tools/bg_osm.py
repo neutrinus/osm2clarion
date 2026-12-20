@@ -32,7 +32,10 @@ boundary only, on levels 1 and 2 (the tiles) and 3 to 5 (LEV3456R.DAT):
     names   -      label     -      the names the record lacks (LABELS)   1-5 (4, 5: cities)
     names   25     point     -      the icon that goes with a name        1-2
 
-Level 6 (one record for the whole card) is drawn again: large lakes and rivers, the country border.
+With --level6, level 6 (one record for the whole card, all of Europe) is drawn again inside the
+boundary: lakes of about 90 km2 and more, rivers of 200 km, the country border. A region's outer
+edge is the country's own outline: the borders theme draws no region line along it, and the
+card's country border near OSM's outline follows OSM (country_border).
 Everything else stays the card's: other classes of those layers, the country border elsewhere.
 A level-5 record also carries the roads of its parcel (w7/w8); they are kept as they are. Names are only added: lakes, waterways, national parks, parks, places and suburbs,
 airports, golf courses, shopping centres, stadiums, castles, theme parks, universities, town
@@ -47,7 +50,7 @@ the boundary, cut at it, and gets OSM's inside. A record that does not rebuild b
 is left as it is.
 
     bg_osm.py extract PBF OUT.pickle --relation ID[,ID] [--admin 4,6,8]
-    bg_osm.py apply --profile NAME AREAS.pickle [--themes green,water,built,rail,sites,borders,names] [--levels 5] [--jobs N] FILE_IN FILE_OUT ...
+    bg_osm.py apply --profile NAME AREAS.pickle [--themes green,water,built,rail,sites,borders,names] [--levels 5] [--level6] [--jobs N] FILE_IN FILE_OUT ...
 
 FILE is a map tile or LEV3456R.DAT. Meadows and grass are left out: the card draws none and
 in farmland they would paint whole parcels green. Needs osmium and shapely.
@@ -439,6 +442,7 @@ class Areas:
         from shapely.prepared import prep
         from shapely.geometry import box
         self.levels: set[int] | None = None  # only these levels are redrawn (apply --levels); None: all
+        self.level6 = False                  # apply --level6: the one level-6 record of the card too
         self.placed = {}                # (level, parcel column, row) -> boxes of the labels given there, in degrees
         self.had = {}                   # the same of the labels the card's records carry (note_labels)
         from shapely.strtree import STRtree
@@ -1296,7 +1300,7 @@ def apply_tile(areas, d, fmt):
 
 def apply_lev(areas, d, fmt, jobs=1):
     d, st = apply_file(areas, d, fmt, True, jobs)
-    if areas.levels is None or 6 in areas.levels:
+    if areas.level6 and (areas.levels is None or 6 in areas.levels):
         d = apply_l6(areas, d, fmt, st)
     return d, st
 
@@ -1353,12 +1357,15 @@ def main(argv):
         i = argv.index('--themes'); themes = tuple(argv[i + 1].split(',')); del argv[i:i + 2]
     if '--levels' in argv:
         i = argv.index('--levels'); levels = {int(v) for v in argv[i + 1].split(',')}; del argv[i:i + 2]
+    level6 = '--level6' in argv
+    if level6: argv.remove('--level6')
     if set(themes) - set(THEMES):
         raise SystemExit('themes are %s' % ', '.join(THEMES))
     if len(argv) < 3 or len(argv) % 2 != 1:
         sys.exit(__doc__)
     areas = Areas(argv[0], themes)
     areas.levels = levels
+    areas.level6 = level6
     is_lev = lambda path: os.path.basename(path).upper().startswith('LEV')
     if 'names' in areas.themes:
         # every file's own labels first, so that a new name near a parcel line keeps clear of the
