@@ -32,7 +32,8 @@ boundary only, on levels 1 and 2 (the tiles) and 3 to 5 (LEV3456R.DAT):
     names   -      label     -      the names the record lacks (LABELS)   1-5 (4, 5: cities)
     names   25     point     -      the icon that goes with a name        1-2
 
-Everything else stays the card's: other classes of those layers, the country border, level 6.
+Level 6 (one record for the whole card) is drawn again: large lakes and rivers, the country border.
+Everything else stays the card's: other classes of those layers, the country border elsewhere.
 A level-5 record also carries the roads of its parcel (w7/w8); they are kept as they are. Names are only added: lakes, waterways, national parks, parks, places and suburbs,
 airports, golf courses, shopping centres, stadiums, castles, theme parks, universities, town
 halls, museums, cemeteries. A tile whose roads step ran without --keep-names holds none of
