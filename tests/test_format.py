@@ -171,11 +171,11 @@ class TestFormats(unittest.TestCase):
             clarion_format.list_letters(True)
             self.assertEqual(os.environ[clarion_format.LIST_LETTERS_ENV], '1')
             self.assertEqual(QY7.text('ŁÓDŹ'), b'\xa3\xd3D\xb1')
-            self.assertEqual(point_v5.facility_text('ŻABKA'), b'\xb0ABKA')
+            self.assertEqual(point_v5.facility_text('ŻABKA'), b'\xb3ABKA')
             stored = QY7.text('ŚLĘŻNA').decode('latin-1')
             self.assertEqual(addre_io.fold_key(stored), 'SLEZNA')       # the key stays what the keyboard types
             self.assertEqual(point_v5.search_key(QY7.text('ŁÓDŹ KALISKA').decode('latin-1')), 'LODZ KALISKA')
-            self.assertEqual(clarion_format.unslot('\xa3\xa4\xa2\xbc\xa9\xa5\xb1\xb0\xd3'), 'LACSENZZ\xd3')
+            self.assertEqual(clarion_format.unslot_key('\xa3\xa4\xa2\xbc\xa9\xa5\xb1\xb3\xd3'), 'LACSENZZ\xd3')
         finally:
             clarion_format.list_letters(False)
             clarion_format.map_letters('')

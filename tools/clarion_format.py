@@ -135,7 +135,7 @@ def map_letters(name):
 # [build] list_letters = true: names in the address, crossing and POI lists (ADDRE, INTER,
 # POINT, ICODE/ICADM, EV, FRWAY) take the same slots, through Format.text. The unit draws
 # those lists with the same font; their search keys stay ASCII (addre_io.fold_key reads a
-# slot back as its plain letter, unslot).
+# slot back as its plain letter, unslot_key).
 LIST_LETTERS_ENV = 'O2C_LIST_LETTERS'
 LIST_LETTERS = os.environ.get(LIST_LETTERS_ENV) == '1'
 
@@ -152,7 +152,7 @@ def list_letters(on):
         os.environ.pop(LIST_LETTERS_ENV, None)
 
 
-def unslot(s):
+def unslot_key(s):
     """A stored name with each slot read back as its plain letter (\xa3 -> L): the key the
     keyboard types. Unchanged when no set is on."""
     if not MAP_LETTERS:
