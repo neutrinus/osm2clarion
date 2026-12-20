@@ -27,6 +27,7 @@ under the country.
 """
 import collections
 import json
+import struct
 import os
 import sys
 
@@ -175,7 +176,7 @@ def new_points(spec, ordinal):
     return out
 
 
-def rebuild(d, ordinal, spec, nlabels, old_points=None):
+def rebuild(d, ordinal, spec, nlabels, old_points=None, isos=None):
     """(new bytes, pairs, new tree): the country's subtree replaced in every area frame; pairs
     [(old ladder, new ladder, by name)] from the local frame. old_points {old ladder:
     (lat, lon)} sends an old row with no counterpart to the nearest new row with coordinates."""
@@ -183,6 +184,9 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None):
     own = spec.pop('_names', None)        # [[names path, {frame language: name}]] from OSM
     own = None if own is None else {tuple(p): {int(k): v for k, v in t.items()} for p, t in own}
     spell = {tuple(p): d for p, d in spec.pop('_spell', [])}   # names path: ŁÓDŹ for LODZ
+    countries = {int(k): {int(i): n for i, n in t.items()} for k, t in spec.pop('_countries', {}).items()}
+    if isos is None and countries:
+        isos = {o: ic.iso_entry(d, o)[0] for o in range(struct.unpack_from('>HH', d, ic.ISO_TABLE)[1])}
     rows = spec_rows(spec)
     pts = new_points(spec, ordinal)
 
@@ -267,6 +271,12 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None):
             return node is None or node.deepest()
         pn.kids[pi][1] = build_node(rows, nlabels - 1, 1, names_for, terminator)
         pn.set_sub(pi, pn.kids[pi][1])
+        for i, r in enumerate(top.rows()):
+            # the countries of this frame in the profile's spelling (the Polish menus in the
+            # Italian slot: POLSKA, SŁOWACJA); a longer name makes the list longer
+            name = countries.get(lang, {}).get(isos.get(r.idx) if isos else None)
+            if name:
+                top.rename(i, clarion_format.list_text(name).encode('latin-1', 'replace'))
     return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts, own, spell)
 
 
@@ -350,11 +360,12 @@ def from_card(img, outdir, iso, spec):
         names = {'ICODE001.DAT': (d, packed), 'ICADM%03d.DAT' % (ordinal + 1): read(fs, 'ICADM%03d.DAT' % (ordinal + 1))}
         point = read(fs, 'POINT%03d.DAT' % (ordinal + 1))[0]
     nlabels = len(ic.iso_entry(d, ordinal)[1])
+    isos = {o: ic.iso_entry(d, o)[0] for o in range(struct.unpack_from('>HH', d, ic.ISO_TABLE)[1])}
     old_points = settlement_points(point)
     os.makedirs(outdir, exist_ok=True)
     files, index = {}, {}
     for name, (blob, packed) in names.items():
-        new, pairs, tree = rebuild(blob, ordinal, spec, nlabels, old_points)
+        new, pairs, tree = rebuild(blob, ordinal, spec, nlabels, old_points, isos)
         if name == 'ICODE001.DAT':
             report(pairs)
             with open(os.path.join(outdir, 'moves.json'), 'w') as f:

@@ -173,6 +173,10 @@ def build_spec(units, places, cfg):
         spec['_spell'] = [[list(p), d] for p, d in sorted(seen.items())]
     if langs:
         spec['_names'] = own_rows        # other languages come from OSM, even where none is named
+    if cfg.get('countries'):
+        # the country list of a frame in another spelling ({frame language: {ISO 3166: name}})
+        spec['_countries'] = {str(lang): {str(iso): n for iso, n in names.items()}
+                              for lang, names in cfg['countries'].items()}
     return spec
 
 

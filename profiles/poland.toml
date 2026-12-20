@@ -119,6 +119,9 @@ twin = { suffix = " (GMINA)", code_end = "2" }   # a rural gmina named like the 
 # keeps the Polish names (WROCŁAW, not BRESLAVIA).
 languages = { 5 = "de", 4 = "fr", 2 = "en", 10 = "nl", 6 = "es", 8 = "pt" }
 translate = ["city"]
+# The country list of the Italian frame in Polish, for the OSM2Leaf Polish menus in that slot
+# (written with the list_letters slots: ŁOTWA, WĘGRY).
+countries = { 7 = { 20 = "ANDORA", 56 = "BELGIA", 100 = "BUŁGARIA", 208 = "DANIA", 276 = "NIEMCY", 233 = "ESTONIA", 246 = "FINLANDIA", 250 = "FRANCJA", 300 = "GRECJA", 372 = "IRLANDIA", 380 = "WŁOCHY", 191 = "CHORWACJA", 428 = "ŁOTWA", 438 = "LIECHTENSTEIN", 440 = "LITWA", 442 = "LUKSEMBURG", 492 = "MONAKO", 528 = "HOLANDIA", 578 = "NORWEGIA", 40 = "AUSTRIA", 616 = "POLSKA", 620 = "PORTUGALIA", 642 = "RUMUNIA", 674 = "SAN MARINO", 752 = "SZWECJA", 756 = "SZWAJCARIA", 703 = "SŁOWACJA", 705 = "SŁOWENIA", 724 = "HISZPANIA", 203 = "CZECHY", 348 = "WĘGRY", 336 = "WATYKAN", 826 = "WIELKA BRYTANIA" } }
 tiers = [
     { level = 4, strip = ["^WOJEWODZTWO "], format = "WOJ. {name}" },
     { level = 6 },
