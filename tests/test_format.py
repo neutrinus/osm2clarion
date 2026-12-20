@@ -148,6 +148,12 @@ class TestFormats(unittest.TestCase):
             import bg_osm
             self.assertEqual(bg_osm.fold('Park Władysława'), b'PARK W\xa3ADYS\xa3AWA')
             self.assertRaises(ValueError, clarion_format.map_letters, 'xx')
+            clarion_format.map_letters('hr')                  # a slot comes before the factory's spelling (Đ as DJ)
+            self.assertEqual(QY7.label('Franje Tuđmana'), b'Franje Tu\xa5mana')
+            self.assertEqual(QY7.text('Franje Tuđmana'), b'Franje Tudjmana')
+            clarion_format.map_letters('ro')                  # the font has no comma-below letters: the cedilla ones are drawn
+            self.assertEqual(QY7.label('TIMIȘOARA'), QY7.label('TIMIŞOARA'))
+            self.assertEqual(QY7.label('Þingvellir Æðey'), b'\xdeingvellir \xc6\xf0ey')     # Latin-1 letters need no set
         finally:
             clarion_format.map_letters('')
         self.assertNotIn(clarion_format.MAP_LETTERS_ENV, os.environ)
