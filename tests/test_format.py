@@ -147,6 +147,7 @@ class TestFormats(unittest.TestCase):
             self.assertEqual(QY7.text('ŁÓDŹ'), b'L\xd3DZ')    # text() itself, e.g. for search, keeps folding
             import bg_osm
             self.assertEqual(bg_osm.fold('Park Władysława'), b'PARK W\xa3ADYS\xa3AWA')
+            self.assertEqual(bg_osm.fold('Łódź'), b'\xa3\xd3D\xb1')       # Ó is Latin-1's own
             self.assertRaises(ValueError, clarion_format.map_letters, 'xx')
             clarion_format.map_letters('hr')                  # a slot comes before the factory's spelling (Đ as DJ)
             self.assertEqual(QY7.label('Franje Tuđmana'), b'Franje Tu\xa5mana')
@@ -158,7 +159,7 @@ class TestFormats(unittest.TestCase):
             clarion_format.map_letters('')
         self.assertNotIn(clarion_format.MAP_LETTERS_ENV, os.environ)
         import bg_osm
-        self.assertEqual(bg_osm.fold('Park Władysława'), b'PARK WLADYSLAWA')
+        self.assertEqual(bg_osm.fold('Park Władysława w Łodzi, Ółta'), b'PARK WLADYSLAWA W LODZI, OLTA')
 
     def test_list_letters(self):
         import addre_io
