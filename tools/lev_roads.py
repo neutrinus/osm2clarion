@@ -547,6 +547,8 @@ def drop_names_rest(levels, only=(3, 4, 5)):
     they were although a label there is gone)."""
     import clarion_bg, fa_encode, rd_build
     done = dropped = left = 0
+    if DROP_NAMES is None:
+        return done, dropped, left
     for level in only:
         for D in levels.get(level, []):
             ppc = D['pairs'] // D['cols']

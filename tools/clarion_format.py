@@ -160,7 +160,7 @@ def unslot(s):
     import unicodedata
     back = {v: PLAIN.get(k) or NAME_FOLD.get(k) or unicodedata.normalize('NFKD', k)[0]
             for k, v in MAP_LETTERS.items() if k not in MAP_GLYPH}
-    return ''.join(back.get(c, c) for c in s)
+    return ''.join(back.get(c) or c for c in s)
 
 
 def list_text(s):

@@ -1081,8 +1081,9 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
         from shapely.geometry import Point
         sec2, stoned = tombstone_labels(rec['sections']['names'], lambda x, y: whole or land.contains(
             Point(lon0 + x / UNITS * w, lat0 + y / UNITS * h)))
-        if stoned:
-            rec = dict(rec, sections=dict(rec['sections'], names=sec2))
+        if stoned and sec2 is not None:
+            rec = rec.copy()
+            rec['sections'] = {**rec['sections'], 'names': sec2}
     scale = 1.0
     while True:
         names_added = icons_added = 0
@@ -1116,7 +1117,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                 labels, icons = new_labels(areas, level, rect, land, lon0, lat0, w, h, have, lakes, taken)
                 added = add_names(sec, labels) if labels else None
                 if added is not None:
-                    new_rec['sections'] = dict(rec['sections'], names=added)
+                    new_rec['sections'] = {**rec['sections'], 'names': added}
                     names_added = len(labels)
                 # the card's own icons inside the boundary go with its labels: the roads step (levels
                 # 1 and 2, rd_build.py --drop-names) and the coarse step (3 to 5, lev_add_roads.py

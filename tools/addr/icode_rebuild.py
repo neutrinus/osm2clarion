@@ -271,7 +271,7 @@ def rebuild(d, ordinal, spec, nlabels, old_points=None, isos=None):
         pn.kids[pi][1] = build_node(rows, nlabels - 1, 1, names_for, terminator)
         pn.set_sub(pi, pn.kids[pi][1])
         names = countries.get(lang)
-        if names:
+        if names and isos:
             rename_countries(top, {i: clarion_format.list_text(names[isos[r.idx]]).encode('latin-1', 'replace')
                                    for i, r in enumerate(top.rows()) if isos.get(r.idx) in names})
     return icode_tree.edit_frames(d, edit), pairs, (new_tree, pts, own, spell)
