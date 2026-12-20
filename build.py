@@ -336,6 +336,9 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
 
     def roads_step():
         args = ['--keep-names'] * bool(B.get('keep_names')) + ['--upper-names'] * bool(B.get('upper_names'))
+        if 'names' in (B.get('background') or '').split(','):
+            # the card's own labels inside the area give way to OSM's (background step), as on levels 3 to 5
+            args += ['--drop-names', bg_extract()]
         if B.get('turn_restrictions'): args += ['--turn-restrictions', turns]
         if B.get('coarse_graph'): args += ['--coarse-words']   # the coarse step fills them
         # one roads.json for all cells, so the edge nodes of neighbours meet. What needs every
