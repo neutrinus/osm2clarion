@@ -607,8 +607,6 @@ class TestBuildStep(unittest.TestCase):
                 self.assertEqual(seen[7:], ['extract', 'apply'])
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 
 class TestLevel5Record(unittest.TestCase):
@@ -705,3 +703,7 @@ class TestLevel6(unittest.TestCase):
 
 def bg_encode_line(typ, pts):
     return [bg_osm.Shape(type=typ, ref=0xffff, pts=pts)]
+
+
+if __name__ == '__main__':
+    unittest.main()
