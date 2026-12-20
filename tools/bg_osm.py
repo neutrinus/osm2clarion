@@ -437,7 +437,7 @@ class Areas:
         from shapely import wkb
         from shapely.prepared import prep
         from shapely.geometry import box
-        self.levels = None              # only these levels are redrawn (apply --levels); None: all
+        self.levels: set[int] | None = None  # only these levels are redrawn (apply --levels); None: all
         self.placed = {}                # (level, parcel column, row) -> boxes of the labels given there, in degrees
         self.had = {}                   # the same of the labels the card's records carry (note_labels)
         from shapely.strtree import STRtree

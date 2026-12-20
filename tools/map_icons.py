@@ -201,14 +201,13 @@ def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2), boundary=None):
     a shapely geometry inside which the card's own icons (2011 restaurants, petrol stations,
     hotels) are dropped first. Returns {tile: icons placed}."""
     import bg_osm
-    inside = None
+    inside = touched = None
     if boundary is not None:
         import shapely
         from shapely.geometry import box
         shapely.prepare(boundary)
-
-        def inside(lon, lat):
-            return shapely.contains_xy(boundary, lon, lat)
+        inside = lambda lon, lat: shapely.contains_xy(boundary, lon, lat)
+        touched = lambda lon0, lat0, w, h: boundary.intersects(box(lon0, lat0, lon0 + w, lat0 + h))
     os.makedirs(outdir, exist_ok=True)
     report, dropped = {}, {}
     for f in sorted(glob.glob(os.path.join(tiledir, 'B*.DAT'))):
@@ -220,7 +219,7 @@ def write_icons_area(icons, tiledir, outdir, fmt, levels=(1, 2), boundary=None):
         for level, (lon0, lat0, w, h), plain, store in bg_osm.tile_parcels(t, fmt):
             if level not in levels:
                 continue
-            touches = inside is not None and boundary.intersects(box(lon0, lat0, lon0 + w, lat0 + h))
+            touches = touched is not None and touched(lon0, lat0, w, h)
             if not touches and not any(lon0 <= p['lon'] < lon0 + w and lat0 <= p['lat'] < lat0 + h for p in icons):
                 continue
             rec = cb.parse_record(plain)

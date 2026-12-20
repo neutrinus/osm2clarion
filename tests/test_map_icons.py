@@ -64,7 +64,7 @@ class TestPlace(unittest.TestCase):
         rec = empty()
         self.assertEqual(mi.place(rec, many, 17.0, 50.0, 1.0, 1.0, 1), mi.PER_RECORD)
         back = cb.parse_record(cb.build_record(rec))
-        self.assertEqual(sum(s['type'] == cb.ICON for s in back['layers'][25]['shapes']), mi.PER_RECORD)
+        self.assertEqual(sum(s['type'] == cb.ICON for s in back['layers'][25].get('shapes', [])), mi.PER_RECORD)
 
     def test_strip_keeps_cameras_and_outside_icons(self):
         rec = empty()
@@ -79,7 +79,7 @@ class TestPlace(unittest.TestCase):
         back = cb.parse_record(cb.build_record(rec))
         sec = back['sections']['points']
         got = [(sh['type'], sec[2 * sh['idx']:2 * sh['idx'] + 20 if sh['type'] == 0x50 else 2 * sh['idx'] + 12])
-               for sh in back['layers'][25]['shapes'] if 'idx' in sh]
+               for sh in back['layers'][25].get('shapes', []) if 'idx' in sh]
         self.assertEqual(got, [(0x50, cam1), (0x50, cam2), (cb.ICON, cb.emblem_entry(0x1cb))])
 
     def test_dedupe_keeps_the_node(self):

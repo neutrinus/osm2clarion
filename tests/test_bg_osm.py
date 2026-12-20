@@ -621,7 +621,7 @@ class TestLevel5Record(unittest.TestCase):
         for i in (11, 13, 15, 17):
             hdr[i] = 0xffff
         roads = bytes(range(8))
-        rec = {'hdr': hdr, 'nlayers': 2, 'gi': 9,
+        rec: clarion_bg.Record = {'hdr': hdr, 'nlayers': 2, 'gi': 9,
                'layers': {1: {'raw': b'\x00\x00\x00\x00\x11\x22\x33\x44'}},
                'sections': {'roads': roads}}
         b = clarion_bg.build_record(rec)
