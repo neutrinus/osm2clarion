@@ -41,7 +41,6 @@ import clarion_profile  # noqa: E402
 import ev_point  # noqa: E402
 import fatread  # noqa: E402
 import icode_io  # noqa: E402
-import icode_moves  # noqa: E402
 import point_v5  # noqa: E402
 import poi_point  # noqa: E402
 from build_inter import card_file  # noqa: E402
@@ -204,7 +203,6 @@ def main():
     ap.add_argument('--card', required=True, help='the base card image')
     ap.add_argument('--stations', required=True, help="extract_ev.py's output")
     ap.add_argument('--tiles', nargs='+', required=True, help='the rebuilt level-1 tiles, named by their cell')
-    ap.add_argument('--icode', help="the icode step's folder: its moves.json moves the factory ladders")
     ap.add_argument('--streets', help="the addr step's street_ladders.json (a tree written anew): the ladder of the nearest addresses")
     a = ap.parse_args()
     P = clarion_profile.load(a.profile)
@@ -234,7 +232,7 @@ def main():
     fields = [point_v5.parse_name_record(r) for r in point_v5.Point(poi).names]
     stations = json.load(open(a.stations))
     tile_recs = poi_point.road_tile_records(a.tiles)
-    ladders = StreetLadders(a.streets) if a.streets else Ladders(fields, icode_moves.Remap.load(a.icode))
+    ladders = StreetLadders(a.streets) if a.streets else Ladders(fields)
     new, st, skipped = build(template, ladders, stations, tile_recs, ordinal, own,
                              [clarion_profile.cell_box(Path(t).name.split('.')[0]) for t in a.tiles])
     if not new.names:

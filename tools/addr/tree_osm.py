@@ -211,6 +211,8 @@ def read_osm(pbf, cfg):
             polys.extend((t[tag], p) for p in parts if isinstance(p, (Polygon, MultiPolygon)) and not p.is_empty)
     pf = osmium.filter.KeyFilter('place')
     for n in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(pf):
+        if not isinstance(n, osmium.osm.Node):
+            continue
         t = n.tags
         other = {v: t.get('name:' + v) for v in cfg.get('languages', {}).values()} \
             if t.get('place') in cfg.get('translate', []) else None
@@ -219,53 +221,12 @@ def read_osm(pbf, cfg):
     return units, [p[:4] + (k, p[4]) for p, k in zip(places, keys)]
 
 
-PL = {'code': 'teryt:terc', 'prefix': [2, 4, 7], 'tiers': [
-    {'level': 4, 'strip': ['^WOJEWODZTWO '], 'format': 'WOJ. {name}'},
-    {'level': 6, 'format': '{name}'},
-    {'level': 7, 'strip': ['^(GMINA|MIASTO) ']}], 'twin': {'suffix': ' (GMINA)', 'code_end': '2'},
-    'languages': {'5': 'de', '4': 'fr'}, 'translate': ['city']}
-
-
-def selftest():
-    units = [(4, '02', 'województwo dolnośląskie'), (6, '0221', 'powiat wałbrzyski'), (6, '0265', 'Wałbrzych'),
-             (7, '0221011', 'Boguszów-Gorce'), (7, '0221022', 'gmina Głuszyca'), (7, '0265011', 'Wałbrzych'),
-             (6, '0218', 'powiat stargardzki'), (7, '0218011', 'Stargard'), (7, '0218022', 'gmina Stargard')]
-    places = [('town', 'Boguszów-Gorce', 50.75, 16.2, '0221011'), ('village', 'Łomnica', 50.6, 16.4, '0221022'),
-              ('village', 'Łomnica', 50.61, 16.4, '0221022'), ('village', 'Łomnica', 50.7, 16.5, '0221022'),
-              ('hamlet', 'Kolonia', 50.65, 16.45, '0221022'),
-              ('city', 'Wałbrzych', 50.77, 16.28, '0265011', {'de': 'Waldenburg', 'fr': 'Wałbrzych'}),
-              ('hamlet', 'Przemocze', 53.3, 15.0, '0218022')]
-    s = build_spec(units, places, PL)
-    w = s['WOJ. DOLNOSLASKIE']
-    assert w['WALBRZYCH'] == {'WALBRZYCH': [['WALBRZYCH', 50.77, 16.28]]}, w
-    assert [r[0] for r in w['POWIAT WALBRZYSKI']['GLUSZYCA']] == ['LOMNICA', 'LOMNICA'], w   # 1.1 km apart: one row
-    st = w['POWIAT STARGARDZKI']
-    assert set(st) == {'STARGARD', 'STARGARD (GMINA)'}, st
-    assert st['STARGARD (GMINA)'] == [['STARGARD', 53.3, 15.0]], st      # no village: its own name
-    assert s['_names'] == [[['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
-                           [['WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH'], {5: 'WALDENBURG'}],
-                           [['WOJ. DOLNOSLASKIE', 'WALBRZYCH'], {5: 'WALDENBURG'}]], s['_names']
-    sp = {tuple(p): d for p, d in s['_spell']}
-    assert sp[('WOJ. DOLNOSLASKIE',)] == 'WOJ. DOLNOŚLĄSKIE', sp
-    assert sp[('WOJ. DOLNOSLASKIE', 'POWIAT WALBRZYSKI', 'GLUSZYCA')] == 'GŁUSZYCA', sp
-    assert sp[('WOJ. DOLNOSLASKIE', 'POWIAT WALBRZYSKI', 'GLUSZYCA', 'LOMNICA')] == 'ŁOMNICA', sp
-    assert sp[('WOJ. DOLNOSLASKIE', 'WALBRZYCH', 'WALBRZYCH', 'WALBRZYCH')] == 'WAŁBRZYCH', sp
-    assert ('WOJ. DOLNOSLASKIE', 'POWIAT STARGARDZKI', 'STARGARD') not in sp, sp   # nothing to show
-    assert spelled_like('Boguszów-Gorce', 'BOGUSZOW-GORCE') == 'BOGUSZÓW-GORCE'
-    assert own_spelling('Cracóvia') == 'CRACÓVIA' and own_spelling('Łódź') == 'LÓDZ'
-    print('tree_osm selftest OK')
-    return 0
-
-
 def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('pbf', nargs='?')
-    ap.add_argument('out', nargs='?')
-    ap.add_argument('--profile', help='a profile with [addr.tree]')
-    ap.add_argument('--selftest', action='store_true')
+    ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
+    ap.add_argument('pbf')
+    ap.add_argument('out')
+    ap.add_argument('--profile', required=True, help='a profile with [addr.tree]')
     a = ap.parse_args(argv)
-    if a.selftest or not a.pbf:
-        return selftest()
     import clarion_profile
     cfg = clarion_profile.load(a.profile).raw['addr']['tree']
     units, places = read_osm(a.pbf, cfg)

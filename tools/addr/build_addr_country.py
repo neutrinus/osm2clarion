@@ -57,7 +57,7 @@ import frames  # noqa: E402
 import icode_io  # noqa: E402
 import osm_roads  # noqa: E402
 import shape_index  # noqa: E402
-import icode_moves  # noqa: E402
+import icode_remap  # noqa: E402
 import settle  # noqa: E402
 
 MAX_NUMBER = 9999      # a longer house number is a mistagged postcode or phone number
@@ -312,12 +312,12 @@ def by_settlement(P, ic, factory, found, fmt, municipalities, osm, remap=None):
     others that list its links."""
     fold = settle.folder(fmt)
     if remap and remap.rebuilt:
-        # the tree's own places, by its local-language frame (20: POLSKA), not the 2011 streets
-        tree, _ = settle.area_tree(ic, P.country, fmt.codec, lang=icode_moves.LOCAL)
+        # the tree's own places, by its local-language frame, not the card's streets
+        tree, _ = settle.area_tree(ic, P.country, fmt.codec, lang=icode_remap.LOCAL)
         recs = settle.tree_records(remap, tree)
     else:
-        tree, _ = settle.area_tree(ic, P.country, fmt.codec, skip=remap.husks if remap else ())
-        recs = settle.factory_records(factory, fmt, tree, remap)
+        tree, _ = settle.area_tree(ic, P.country, fmt.codec)
+        recs = settle.factory_records(factory, fmt, tree)
     S = settle.Settler(tree, recs, municipalities.names, fold, town_first=bool(P.raw['addr'].get('town_first')))
     names = {k: {i: n for n, i in s.items()} for k, (_, s) in tree.items()}
 
@@ -382,7 +382,7 @@ def main():
     municipality = area.get('municipality')
     addresses = a.addresses or P.resolve(P.raw.get('data', {}).get('addresses'))
     with fatread.Fat32(a.card) as fs:
-        ic, remap = icode_moves.area_icode(a.icode, card_file(fs, '/REFER001/ICODE001.DAT')[0])
+        ic, remap = icode_remap.area_icode(a.icode, card_file(fs, '/REFER001/ICODE001.DAT')[0])
         ordinal = icode_io.iso_ordinal(ic, P.country)
         labels = icode_io.iso_entry(ic, ordinal)[1]
         name = 'ADDRE%03d.DAT' % (ordinal + 1)

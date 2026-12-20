@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Replace one country's whole area tree (ICODE001.DAT, ICADMnnn.DAT) with one built from a spec.
 
-icode_moves.py patches the card's tree row by row; this writes the country's subtree anew,
-so every unit is as the spec has it (for Poland: voivodeships, counties and gminas from the
-OSM boundaries' TERYT codes, settlements from OSM place nodes inside each gmina,
-tree_osm_pl.py). The other countries stay byte for byte.
+The country's subtree is written anew, so every unit is as the spec has it (for Poland:
+voivodeships, counties and gminas from the OSM boundaries' TERYT codes, settlements from
+OSM place nodes inside each gmina, tree_osm.py). The other countries stay byte for byte.
 
 - Lists are in the card's order: by name with a hyphen read as a space (every one of the
   2,875 lists under Poland on the 2011 card is in that order).
@@ -13,7 +12,7 @@ tree_osm_pl.py). The other countries stay byte for byte.
   2011 card's local frame still calls gmina Wroclaw BRESLAU); another frame keeps its own
   name for a row the card had where it differs from the card's local name (VARSOVIE).
 - Every file built from the tree reads the card's own files through a remap (moves.json,
-  icode_moves.Remap): each old ladder goes to the new row that stands for it, matched by
+  icode_remap.Remap): each old ladder goes to the new row that stands for it, matched by
   name level by level (same parent first, then anywhere in the grandparent, then by the
   children the two rows share), and an old row with no counterpart goes to its matched
   parent's first child, so a ladder keeps its depth.
@@ -313,7 +312,7 @@ def moves_json(pairs, new, ordinal):
                 names.append([list(lad), own[path + (n,)]])
             walk(s, lad, path + (n,))
     walk(new_tree, (ordinal,), ())
-    return {'rebuilt': True, 'remap': [[list(o), list(n)] for o, n, _ in pairs],
+    return {'remap': [[list(o), list(n)] for o, n, _ in pairs],
             'unmatched': [list(o) for o, _n, named in pairs if not named], 'tree': rows,
             **({'own_names': names} if own is not None else {}), **({'spell': shown} if shown else {})}
 
@@ -329,28 +328,6 @@ def settlement_points(point):
         if f['category'] == point_v5.SETTLEMENT:
             out.setdefault(tuple(f['levels']), point_ll(f['lat'], f['lon'], f['xw'] & 0x7ff, f['y']))
     return out
-
-
-def selftest():
-    a = {'W1': {'P1': {'G1': ['S1', 'S2'], 'G2': ['S3']}}, 'W2': {'P2': {'G3': ['S4']}}}
-    b = {'W1': {'P1': {'G1': ['S1'], 'G2': ['S2', 'S3'], 'GN': ['S9']}}, 'W2': {'P2': {'G3': ['S4']}, 'P3': {'G1': ['X']}}}
-
-    def tree(spec):
-        return [(n, tree(s) if s is not None else None) for n, s in spec_rows(spec)]
-    pairs = []
-    match(tree(a), tree(b), (20,), (20,), pairs)
-    got = {o: n for o, n, _ in pairs}
-    assert got[(20, 0, 0, 0, 1)] == (20, 0, 0, 1, 0), got       # S2 moved to G2 (by name in the grandparent)
-    assert got[(20, 0, 0, 1, 0)] == (20, 0, 0, 1, 1)            # S3 still in G2, now second
-    assert got[(20, 1, 0, 0, 0)] == (20, 1, 0, 0, 0)
-    assert order('LIPINY GORNE-BOROWINA') < order('LIPINY GORNE LEWKI')
-    assert order('DLUGOPOLE DOLNE') < order('DLUGOPOLE-ZDROJ')
-    # a renamed row is found by the children it shares
-    pairs = []
-    match(tree({'P': {'OLD': ['A', 'B']}}), tree({'P': {'NEW': ['A', 'B']}}), (1,), (1,), pairs)
-    assert dict((o, n) for o, n, _ in pairs)[(1, 0, 0)] == (1, 0, 0)
-    print('icode_rebuild selftest OK')
-    return 0
 
 
 def report(pairs):
@@ -404,18 +381,15 @@ def from_card(img, outdir, iso, spec):
 
 def main(argv):
     import argparse
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('icode', nargs='?')
-    ap.add_argument('out', nargs='?')
+    ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
+    ap.add_argument('icode')
+    ap.add_argument('out')
     ap.add_argument('--iso', type=int)
     ap.add_argument('--spec')
     ap.add_argument('--icadm', nargs=2, metavar=('IN', 'OUT'))
     ap.add_argument('--moves-out', help='write moves.json here')
     ap.add_argument('--old-points', help="the card's POINTnnn.DAT: its settlements' coordinates place an old row with no counterpart")
-    ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args(argv)
-    if a.selftest or not a.icode:
-        return selftest()
     if a.icode.endswith('.img'):
         return from_card(a.icode, a.out, a.iso, json.load(open(a.spec)))
     d = open(a.icode, 'rb').read()

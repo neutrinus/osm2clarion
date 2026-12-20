@@ -266,12 +266,6 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
     shapes = {c: j(c + '.shapes.json') for c in cells}
     signs = {c: j(c + '.signs.json') for c in cells}
     addr_dir, inter_dir, point_dir, ev_dir, frway_dir = j('addr'), j('inter'), j('point'), j('ev'), j('frway')
-    icode_dir = j('icode')
-    want_icode = bool(P.raw.get('addr', {}).get('renames') or P.raw.get('addr', {}).get('moves')
-                      or P.raw.get('addr', {}).get('tree'))
-    icode_arg = ['--icode', icode_dir] if want_icode else []      # the addr steps read the area tree it wrote
-    # a tree written anew: the later steps take a point's settlement from the addresses around it
-    streets_arg = ['--streets', os.path.join(addr_dir, 'street_ladders.json')] if P.raw.get('addr', {}).get('tree') else []
     addr_area = addr_area or area
     if addr_area not in areas:
         raise SystemExit('--addr-area %s: the profile has no such area' % addr_area)
@@ -279,6 +273,11 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
     if len(addr_cells) != len(areas[addr_area]['cells']):
         raise SystemExit('--addr-area %s has cells outside the roads of area %s' % (addr_area, area))
     has_addr = 'addr' in P.raw and areas[addr_area].get('addr', True)
+    icode_dir = j('icode')
+    want_icode = bool(has_addr and P.raw['addr'].get('tree'))       # [addr.tree]: the area tree written anew from OSM
+    icode_arg = ['--icode', icode_dir] if want_icode else []
+    # with such a tree the later steps take a point's row from the addresses around it
+    streets_arg = ['--streets', os.path.join(j('addr'), 'street_ladders.json')] if want_icode else []
     # Local address builds deliberately leave the rest of the country without street rows.
     country_addr = (addr_area == area and not areas[addr_area].get('municipality')
                     and (P.name not in areas or addr_area == P.name))
@@ -535,7 +534,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             print('the profile sets no [build] inter; the card keeps its intersection files')
             return
         same_base()
-        run(tool('addr/build_inter.py'), inter_dir, '--profile', prof, '--card', base, '--roads', roads, *icode_arg, *streets_arg,
+        run(tool('addr/build_inter.py'), inter_dir, '--profile', prof, '--card', base, '--roads', roads, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells])
 
     def point():
@@ -566,7 +565,7 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         stations = os.path.join(ev_dir, 'stations.json')
         run(tool('extract_ev.py'), need_osm(), stations, '--relations', ','.join(map(str, A['relations'])),
             *(['--plugs', B['ev_plugs']] if B.get('ev_plugs') else []))
-        run(tool('addr/build_ev.py'), ev_dir, '--profile', prof, '--card', base, '--stations', stations, *icode_arg, *streets_arg,
+        run(tool('addr/build_ev.py'), ev_dir, '--profile', prof, '--card', base, '--stations', stations, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells])
 
     def frway():
@@ -580,37 +579,25 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         os.makedirs(frway_dir)
         ramps = os.path.join(frway_dir, 'ramps.json')
         run(tool('extract_frway.py'), need_osm(), ramps, *(['--refs', B['frway_refs']] if B.get('frway_refs') else []))
-        run(tool('addr/build_frway.py'), frway_dir, '--profile', prof, '--card', base, '--ramps', ramps, *icode_arg, *streets_arg,
+        run(tool('addr/build_frway.py'), frway_dir, '--profile', prof, '--card', base, '--ramps', ramps, *streets_arg,
             '--tiles', *[os.path.join(outmap, c + '.DAT') for c in cells], '--shapes', *[shapes[c] for c in cells])
 
     def icode():
-        """The card's area tree with today's units: written anew from OSM ([addr.tree],
-        tree_osm.py + icode_rebuild.py), or the card's with the rows it lacks ([addr] moves:
-        new municipalities and counties, rows moved under them, appended so no row moves) and
-        the names [addr] renames gives. The addr, inter, point, ev and frway steps read it."""
+        """The country's area tree (regions down to settlements) written anew from OSM, where the
+        profile has an [addr.tree] table: tree_osm.py reads the units and places, icode_rebuild.py
+        writes them into ICODE001.DAT and ICADMnnn.DAT. The addr and point steps read the new
+        tree; inter, point, ev and frway take a point's row from the addresses the addr step
+        placed (street_ladders.json)."""
         if os.path.isdir(icode_dir):
             shutil.rmtree(icode_dir)
         if not want_icode:
-            print('the profile sets no [addr] renames or moves; the card keeps its area tree')
+            print('the profile has no [addr.tree]; the card keeps its area tree')
             return
         same_base()
         os.makedirs(icode_dir)
-        cfg = P.raw['addr']
-        if cfg.get('tree'):
-            # the whole tree from OSM: renames and moves are not needed
-            spec = os.path.join(icode_dir, 'tree.json')
-            run(tool('addr/tree_osm.py'), need_osm(), spec, '--profile', prof)
-            run(tool('addr/icode_rebuild.py'), base, icode_dir, '--iso', str(P.country), '--spec', spec)
-            return
-        with open(os.path.join(icode_dir, 'renames.json'), 'w') as f:
-            json.dump(cfg.get('renames', []), f, ensure_ascii=False)
-        moves = []
-        if cfg.get('moves'):
-            with open(os.path.join(icode_dir, 'moves-in.json'), 'w') as f:
-                json.dump(cfg['moves'], f, ensure_ascii=False)
-            moves = ['--moves', os.path.join(icode_dir, 'moves-in.json')]
-        run(tool('addr/icode_rename.py'), base, icode_dir, '--iso', str(P.country),
-            '--rules', os.path.join(icode_dir, 'renames.json'), *moves)       # writes card.json (and moves.json) too
+        spec = os.path.join(icode_dir, 'tree.json')
+        run(tool('addr/tree_osm.py'), need_osm(), spec, '--profile', prof)
+        run(tool('addr/icode_rebuild.py'), base, icode_dir, '--iso', str(P.country), '--spec', spec)
 
     def addr_card():
         """What the addr, inter, point, ev and frway steps left for the card: {card path: file} and {DIR:NAME: plain

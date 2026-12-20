@@ -454,16 +454,6 @@ def adm_parse(r):
     return depth, r[6:o], r[o:o + 2], r[o + 2:o + 2 + 2 * nh].rstrip(b'\0')
 
 
-def adm_record(r, name):
-    """r with its name replaced."""
-    depth, lad, mid, _old = adm_parse(r)
-    nm = name + b'\0' * (len(name) % 2)
-    head = bytearray(r[:6])
-    head[4] = len(nm) // 2
-    body = bytes(head[2:]) + lad + mid + nm
-    return struct.pack('>H', (2 + len(body)) // 2) + body
-
-
 def adm_index(names, codec='latin-1'):
     """(keys, rows) of the ADM frame from its names: every name keyed whole and by each
     later word (rows flagged LATER), keys cut to the shortest that stay apart. Gives back
