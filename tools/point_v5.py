@@ -28,6 +28,7 @@ from typing import TypedDict
 
 import inter_io
 from addre_io import ALIGN, V5_PER, addr, build_trie, unaddr
+import clarion_format
 from clarion_format import NAME_FOLD
 from point_io import _bcd, _read_frame
 
@@ -222,7 +223,7 @@ def facility_text(name: str):
     """A facility name in Latin-1, or None where a letter has no factory spelling. Other
     letters lose their accent (ZAKLADNI SKOLA, GLEDALISCE, KNIZNICA)."""
     out = []
-    for c in ''.join(NAME_FOLD.get(ch, ch) for ch in name):
+    for c in ''.join(NAME_FOLD.get(ch, ch) for ch in clarion_format.list_text(name)):
         if ord(c) < 256:
             out.append(c)
             continue
@@ -443,6 +444,45 @@ def near_frames(at, near):
                          addr(p + len(body)), size // 2, 0, 0, 8 * nl1 + 5, 0x8000, 8, i, 0, 1, code)
         body += nb
     return bytes(table) + bytes(body), (addr(at), len(table) // ALIGN)
+
+
+def adm_parse(r):
+    """(ladder depth, ladder bytes, the 2 bytes after it, name) of an ADM name record:
+    u16 halfwords, depth, 1, name halfwords, ff, ladder, 2 bytes, name (NUL padded)."""
+    depth, nh = r[2], r[4]
+    o = 6 + 2 * depth
+    return depth, r[6:o], r[o:o + 2], r[o + 2:o + 2 + 2 * nh].rstrip(b'\0')
+
+
+def adm_record(r, name):
+    """r with its name replaced."""
+    depth, lad, mid, _old = adm_parse(r)
+    nm = name + b'\0' * (len(name) % 2)
+    head = bytearray(r[:6])
+    head[4] = len(nm) // 2
+    body = bytes(head[2:]) + lad + mid + nm
+    return struct.pack('>H', (2 + len(body)) // 2) + body
+
+
+def adm_index(names, codec='latin-1'):
+    """(keys, rows) of the ADM frame from its names: every name keyed whole and by each
+    later word (rows flagged LATER), keys cut to the shortest that stay apart. Gives back
+    the factory keys and rows of POINT021 (Poland, EU 2011) byte for byte."""
+    import collections
+    from addr_links import shortest_keys
+    from addre_io import fold_key
+    parsed = [adm_parse(r) for r in names]
+    bykey = collections.defaultdict(list)
+    for i, (_d, _l, _m, name) in enumerate(parsed):
+        for u, later in inter_io.word_keys(search_key(name.decode(codec))):
+            bykey[u].append((i, later))
+    keys, rows = [], []
+    for u in sorted(bykey):
+        hits = sorted(set(bykey[u]), key=lambda t: (fold_key(parsed[t[0]][3].decode(codec)), parsed[t[0]][3], parsed[t[0]][1], t[0]))
+        keys.append((u, len(rows), len(hits)))
+        for i, later in hits:
+            rows.append(parsed[i][1].ljust(10, b'\xff') + struct.pack('>HHI', 0xffff, LATER if later else 0, i))
+    return [(u, s, n) for u, (_, s, n) in zip(shortest_keys([k[0] for k in keys]), keys)], rows
 
 
 def adm_frame(at, head, df, keys, rows, names, deflate):

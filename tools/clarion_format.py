@@ -82,6 +82,74 @@ PLAIN = {'Ħ': 'H', 'ħ': 'h', 'ı': 'i', 'Ŧ': 'T', 'ŧ': 't',
          'Ŋ': 'N', 'ŋ': 'n', 'ĸ': 'k', 'Ŀ': 'L', 'ŀ': 'l'}
 
 
+# Map-label letters drawn from the unit's own map font. The QY7 map font (FDL
+# dig_pfont_ucs_iso88591_hei_wx in ROM A) carries Latin Extended-A, but a QY7 tile spells
+# names in Latin-1. A card whose font has the Polish capitals copied into these Latin-1
+# symbol slots (the OSM2Leaf tool map_font.py) draws them; `[build] map_letters = "pl"` writes map labels with those slots.
+# O2C_MAP_LETTERS passes the option to tools that read a format from a file.
+MAP_LETTERS_ENV = 'O2C_MAP_LETTERS'
+MAP_SLOTS = {'pl': {'Ł': '\xa3', 'Ą': '\xa4', 'Ć': '\xa2', 'Ś': '\xbc', 'Ę': '\xa9',
+                    'Ń': '\xa5', 'Ź': '\xb1', 'Ż': '\xb0', 'Ó': '\xd3'}}
+MAP_LETTERS = MAP_SLOTS.get(os.environ.get(MAP_LETTERS_ENV, ''), {})
+
+
+def map_letters(name):
+    """Turn the map-label slots of `name` ('pl') on, or off for '' / None / False."""
+    global MAP_LETTERS
+    if name and name not in MAP_SLOTS:
+        raise ValueError('map_letters: unknown set %r (known: %s)' % (name, ', '.join(MAP_SLOTS)))
+    MAP_LETTERS = MAP_SLOTS.get(name or '', {})
+    if MAP_LETTERS:
+        os.environ[MAP_LETTERS_ENV] = name
+    else:
+        os.environ.pop(MAP_LETTERS_ENV, None)
+
+
+# [build] list_letters = true: names in the address, crossing and POI lists (ADDRE, INTER,
+# POINT, ICODE/ICADM, EV, FRWAY) take the same slots, through Format.text. The unit draws
+# those lists with the same font; their search keys stay ASCII (addre_io.fold_key reads a
+# slot back as its plain letter, unslot).
+LIST_LETTERS_ENV = 'O2C_LIST_LETTERS'
+LIST_LETTERS = os.environ.get(LIST_LETTERS_ENV) == '1'
+
+
+def list_letters(on):
+    """Turn slot letters in list names on (needs a map_letters set) or off."""
+    global LIST_LETTERS
+    if on and not MAP_LETTERS:
+        raise ValueError('list_letters needs [build] map_letters')
+    LIST_LETTERS = bool(on)
+    if LIST_LETTERS:
+        os.environ[LIST_LETTERS_ENV] = '1'
+    else:
+        os.environ.pop(LIST_LETTERS_ENV, None)
+
+
+def unslot(s):
+    """A stored name with each slot read back as its plain letter (\xa3 -> L): the key the
+    keyboard types. Unchanged when no set is on."""
+    if not MAP_LETTERS:
+        return s
+    import unicodedata
+    back = {v: ('L' if k == '\u0141' else unicodedata.normalize('NFKD', k)[0])
+            for k, v in MAP_LETTERS.items() if v != k}
+    return ''.join(back.get(c, c) for c in s)
+
+
+def list_text(s):
+    """A list name with the slots of list_letters (text before Latin-1 encoding)."""
+    return slot_letters(s) if LIST_LETTERS else s
+
+
+def slot_letters(s):
+    """A map label with its letters moved to the font slots of map_letters, in upper case
+    as the map font has them; unchanged when no set is on."""
+    if not MAP_LETTERS:
+        return s
+    import unicodedata
+    return ''.join(MAP_LETTERS.get(c.upper(), c) for c in unicodedata.normalize('NFC', s))
+
+
 class Format:
     def __init__(self, name, unit, ident, consts, zero, table_fill, sect_slots, levels, zmagic, wbits, pad, x_base,
                  codec, shape_w19, ends_by_link, shape_w3=0x0004, shape_w5=0x8004, twoway=0x1000,
@@ -137,12 +205,18 @@ class Format:
     def text(self, s):
         """Label bytes. A letter outside Latin-1 takes the factory's spelling (NAME_FOLD), or
         else loses its accent rather than the label."""
+        if LIST_LETTERS:
+            s = slot_letters(s)
         try:
             return s.encode(self.codec)
         except UnicodeEncodeError:
             import unicodedata
             s = ''.join(NAME_FOLD.get(c, c) for c in unicodedata.normalize('NFC', s))
             return ''.join(c if ord(c) < 256 else (PLAIN_LETTERS and PLAIN.get(c)) or unicodedata.normalize('NFKD', c)[0] for c in s).encode(self.codec, 'replace')
+
+    def label(self, s):
+        """Map-label bytes: text() after the font slots of map_letters."""
+        return self.text(slot_letters(s))
 
     def is_zlib(self, raw):
         return raw[:2] == self.zmagic

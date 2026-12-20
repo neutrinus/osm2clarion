@@ -135,5 +135,47 @@ class Layout(unittest.TestCase):
         self.assertEqual(struct.unpack_from('>IH', out, 0x800 + 6 * 279), (0xffffffff, 0))
 
 
+
+class TestAdmRename(unittest.TestCase):
+    @staticmethod
+    def rec(name, ladder):
+        nm = name + b'\0' * (len(name) % 2)
+        body = bytes([len(ladder), 1, len(nm) // 2, 0xff]) + struct.pack('>%dH' % len(ladder), *ladder) + b'\0\x14' + nm
+        return struct.pack('>H', (2 + len(body)) // 2) + body
+
+    def test_rename_rekeys_the_frame(self):
+        names = [self.rec(b'CZYZEW', (20, 6, 5, 3, 2)), self.rec(b'CZYZEW-OSADA', (20, 9, 14, 1)),
+                 self.rec(b'CZYZEW SIEDLISKA', (20, 9, 14, 1, 1))]
+        keys, rows = point_v5.adm_index(names)
+        self.assertEqual([k[0] for k in keys], [b'CZYZEW', b'CZYZEW O', b'CZYZEW S', b'O', b'S'])
+        self.assertEqual(rows[keys[3][1]][-6:], struct.pack('>HI', point_v5.LATER, 1))
+        new = point_v5.adm_record(names[1], b'CZYZEW')
+        self.assertEqual(point_v5.adm_parse(new), (4, struct.pack('>4H', 20, 9, 14, 1), b'\0\x14', b'CZYZEW'))
+        keys, rows = point_v5.adm_index([names[0], new, names[2]])
+        self.assertEqual([(k[0], k[2]) for k in keys], [(b'CZYZEW', 2), (b'CZYZEW ', 1), (b'S', 1)])
+
+
+class TestAdmMoves(unittest.TestCase):
+    """build_point.moved_adm: the ADM frame follows icode_moves.py's moved and new rows."""
+
+    def test_moves_new_rows_and_empty_rows(self):
+        import build_point
+        import icode_moves
+        rec = TestAdmRename.rec
+        names = [rec(b'KAMIENICA', (20, 5, 8, 2)), rec(b'OSTROWICE', (20, 15, 3, 3)), rec(b'SIECINO', (20, 15, 3, 3, 5)),
+                 rec(b'SZCZAWA', (20, 5, 8, 2, 1)), rec(b'WALBRZYCH', (20, 0, 22, 7))]
+        remap = icode_moves.Remap([((20, 5, 8, 2, 1), (20, 5, 8, 12, 0)), ((20, 0, 22, 7), (20, 0, 29, 0)),
+                                   ((20, 15, 3, 3, 4), (20, 15, 3, 1, 14)), ((20, 15, 3, 3, 5), (20, 15, 3, 5, 9))],
+                                  [((20, 5, 8, 12), 'SZCZAWA'), ((20, 0, 29), 'WALBRZYCH')], [(20, 15, 3, 3)],
+                                  [((20, 15, 3, 1, 14), 'OSTROWICE'), ((20, 15, 3, 5, 9), 'SIECINO')])
+        got = [(n, struct.unpack('>%dH' % d, lad)) for d, lad, _m, n in map(point_v5.adm_parse, build_point.moved_adm(names, remap))]
+        # the county row is not an ADM depth; the emptied gmina goes, and its village of the same
+        # name, listed through it, gets a record of its own; new rows sit in name order
+        self.assertEqual(got, [(b'KAMIENICA', (20, 5, 8, 2)), (b'OSTROWICE', (20, 15, 3, 1, 14)),
+                               (b'SIECINO', (20, 15, 3, 5, 9)), (b'SZCZAWA', (20, 5, 8, 12, 0)),
+                               (b'SZCZAWA', (20, 5, 8, 12)), (b'WALBRZYCH', (20, 0, 29, 0))])
+        self.assertEqual(build_point.adm_new((20, 5, 8, 12), b'SZCZAWA'), rec(b'SZCZAWA', (20, 5, 8, 12)))
+
+
 if __name__ == '__main__':
     unittest.main()

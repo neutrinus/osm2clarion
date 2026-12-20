@@ -493,7 +493,10 @@ class TestNewLabels(unittest.TestCase):
         from shapely.geometry import Point
         a = self.areas([('village', Point(LON + 0.5 * W, LAT + 0.25 * H), 'Żerniki')])
         new = bg_osm.redraw(a, self.icon_record([(0xc068, 0x4800, 100, 100, 'STARE')]), 1, LON, LAT, W, H, bg_osm.new_stats())
-        self.assertEqual([t for t, _ in self.icons(new)], [0xc00c, 0xc00c, 0xc023, 0xc050])
+        # the card's icon at its kept label stays, its icon with no label goes (0xc023), a class
+        # the background step does not write stays (0xc050)
+        self.assertEqual(self.icons(new)[0], (0xc00c, (100, 100)))
+        self.assertEqual([t for t, _ in self.icons(new)], [0xc00c, 0xc00c, 0xc050])
 
 
     def test_a_name_that_would_run_into_another_is_left_out(self):
@@ -540,6 +543,14 @@ class TestBorders(unittest.TestCase):
         self.assertAlmostEqual(sum(l.length for l in got['adm4']), 2.0, delta=0.01)    # the line between the regions
         self.assertAlmostEqual(sum(l.length for l in got['adm6']), 1.0, delta=0.01)    # the one county line inside a region
         self.assertNotIn('adm8', got)
+
+    def test_no_line_where_the_units_end_inside_the_area(self):
+        # the area reaches out to sea (territorial waters), the regions end at the shore
+        from shapely.geometry import Polygon
+        west = Polygon([(0, 0), (1, 0), (1, 1), (1, 2), (0, 2), (0, 1)])
+        east = Polygon([(1, 0), (2, 0), (2, 2), (1, 2), (1, 1)])
+        got = bg_osm.border_lines({'4': [west, east]}, box(-1, -1, 3, 3))
+        self.assertAlmostEqual(sum(l.length for l in got['adm4']), 2.0, delta=0.01)
 
 
 def _die(i):
@@ -630,3 +641,47 @@ class TestLevel5Record(unittest.TestCase):
         got = [(lv, geo[0]) for lv, geo, _, _ in bg_osm.lev_parcels(lev, clarion_format.get('x08-02'))]
         self.assertEqual([g[0] for g in got], [5, 5])
         self.assertEqual(got[1][1] - got[0][1], 8.0)
+
+
+class TestOldNamesAndBorder(unittest.TestCase):
+    def test_tombstone_keeps_every_offset(self):
+        sec = bg_osm.add_names(None, [(0xa068, 0x4800, 100, 100, b'ZAKOPANE'), (0xa088, 0x4000 | 0x100, 900, 900, b'JEZIORO X')])
+        sec = bg_osm.add_names(sec, [(bg_osm.ROAD_LABEL, 0x2000, 0, 0, b'2=A4')])
+        new, n = bg_osm.tombstone_labels(sec, lambda x, y: x < 500)
+        self.assertEqual((len(new), n), (len(sec), 1))
+        ents = bg_osm.read_names(new)[0]
+        self.assertEqual([e[0] for e in ents], [bg_osm.ROAD_LABEL, 0xa088, bg_osm.ROAD_LABEL])
+        self.assertEqual(ents[2][5], b'2=A4')
+        self.assertEqual(ents[0][5].strip(b'\0'), b'')
+
+    def test_country_border_follows_osm_on_land_only(self):
+        from shapely.geometry import LineString, box
+        lon0, lat0, w, h = 17.0, 50.0, 1 / 32, 1 / 48
+        card = bg_encode_line(0xc107, [(0, 1000), (2047, 1010)])
+        layer = bg_osm.Sub(kind=bg_osm.LINE, shapes=card)
+        osm = LineString([(lon0 - 1, lat0 + 1010 / 2048 * h), (lon0 + 1, lat0 + 1030 / 2048 * h)])
+        got = bg_osm.country_border(layer, osm, box(lon0, lat0, lon0 + w, lat0 + h), lon0, lat0, w, h)
+        self.assertIsNotNone(got)
+        ys = [y for sh in got[0]['shapes'] for _x, y in sh['pts']]
+        self.assertTrue(all(abs(y - 1020) < 15 for y in ys), ys)
+        far = LineString([(lon0 - 1, lat0 + 5 * h), (lon0 + 1, lat0 + 5 * h)])
+        self.assertIsNone(bg_osm.country_border(layer, far, box(lon0, lat0, lon0 + w, lat0 + h), lon0, lat0, w, h))
+
+    def test_country_border_keeps_far_card_lines_as_they_are(self):
+        from shapely.geometry import LineString, box
+        lon0, lat0, w, h = 17.0, 50.0, 1 / 32, 1 / 48
+        near = bg_encode_line(0xc107, [(0, 1000), (2047, 1010)])[0]
+        short = bg_encode_line(0xc107, [(100, 100), (101, 100)])[0]     # one unit: line_shapes would drop it
+        layer = bg_osm.Sub(kind=bg_osm.LINE, shapes=[near, short])
+        osm = LineString([(lon0 - 1, lat0 + 1010 / 2048 * h), (lon0 + 1, lat0 + 1030 / 2048 * h)])
+        got = bg_osm.country_border(layer, osm, box(lon0, lat0, lon0 + w, lat0 + h), lon0, lat0, w, h)
+        self.assertIn(short, got[0]['shapes'])
+
+    def test_level_6_box_is_a_parcel_size(self):
+        self.assertEqual(bg_osm.PARCEL[6], (88, 176 / 3))
+        self.assertIn(6, bg_osm.BORDER_TOL)
+        self.assertIn(6, bg_osm.MIN_AREA)
+
+
+def bg_encode_line(typ, pts):
+    return [bg_osm.Shape(type=typ, ref=0xffff, pts=pts)]

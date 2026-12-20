@@ -85,6 +85,11 @@ class Profile:
         self.coarse_simplify_metres = float(rd.get('coarse_simplify_metres', 20))
         # [build] plain_letters: letters with no factory spelling (Ħ, Ŧ, Ŋ) as H, T, N on a Latin-1 card, not ?
         clarion_format.plain_letters(data.get('build', {}).get('plain_letters', False))
+        # [build] map_letters = "pl": Polish capitals on map labels through the font slots
+        # a patched map font carries (clarion_format.MAP_SLOTS); needs the font patch on the card
+        clarion_format.map_letters(data.get('build', {}).get('map_letters', ''))
+        # [build] list_letters = true: the same slots in the address/POI list names (keys stay ASCII)
+        clarion_format.list_letters(data.get('build', {}).get('list_letters', False))
         l5 = rd.get('level5_share')               # level-5 km as a share of level-4 km; fa_encode's when unset
         self.level5_share = float(l5) if l5 is not None else None
         self.lift_secondary = bool(rd.get('lift_secondary', False))    # numbered secondary roads on level 4

@@ -65,18 +65,22 @@ def spellings(name):
     return [name]
 
 
-def area_tree(ic, iso, codec):
+def area_tree(ic, iso, codec, skip=(), lang=None):
     """({kunta: (ladder, {settlement: index})}, tier labels) of every row one level above the
-    deepest. The settlement count is the factory's no-settlement marker."""
+    deepest. The settlement count is the factory's no-settlement marker. skip: ladders of rows
+    left out (icode_moves.py husks: a kunta moved elsewhere in the tree)."""
     ordinal = icode_io.iso_ordinal(ic, iso)
     labels = icode_io.iso_entry(ic, ordinal)[1]
-    _lang, base = icode_io.area_frames(ic)[0]
+    frames = icode_io.area_frames(ic)
+    _lang, base = next((f for f in frames if f[0] == lang), frames[0])    # lang None: the first (German on QY7)
     out = {}
 
     def walk(row, path):
         for r in icode_io.children(ic, base, row):
             if len(path) + 2 < len(labels):
                 walk(r, path + [r.idx])
+                continue
+            if tuple(path + [r.idx]) in skip:
                 continue
             name = r.name.decode(codec)
             if name in out:
@@ -100,15 +104,18 @@ def folder(fmt):
 
 
 
-def factory_records(addre, fmt, tree):
+def factory_records(addre, fmt, tree, remap=None):
     """[(kunta, street name, settlement index, lat or None, lon or None, link)] of a factory
-    ADDRE file; the link is the record's parcel code and references."""
+    ADDRE file; the link is the record's parcel code and references. remap (icode_moves.Remap)
+    gives a ladder its place in a tree that has had rows moved."""
     kunta_of = {path: k for k, (path, _) in tree.items()}
     out, cur = [], None
     for r in addre.names:
         p = addre_io.parse_name_record(r, fmt)
         if p['name'] is not None:
             lv = tuple(p['levels'])
+            if remap:
+                lv = remap(lv)
             cur = (kunta_of.get(lv[:-1]), p['name'], lv[-1])
         if cur is None or cur[0] is None:
             continue
@@ -119,6 +126,16 @@ def factory_records(addre, fmt, tree):
             lat = lon = None
         out.append(cur + (lat, lon, (p['lat'], p['lon'], tuple(p['refs']))))
     return out
+
+
+def tree_records(remap, tree):
+    """factory_records' shape for a tree written anew (icode_rebuild.py): one record per place
+    with a position, named by no street, so rule d sends an address to the nearest place of
+    its gmina and rules b and c, which follow the 2011 card's streets, do not apply."""
+    kunta_of = {path: k for k, (path, _) in tree.items()}
+    deepest = max(len(lad) for lad, _n, _ll in remap.tree)
+    return [(kunta_of[lad[:-1]], '', lad[-1], ll[0], ll[1]) for lad, _n, ll in remap.tree
+            if len(lad) == deepest and ll and lad[:-1] in kunta_of]
 
 
 class Centres:
