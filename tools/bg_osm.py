@@ -1117,13 +1117,17 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                 if added is not None:
                     new_rec['sections'] = dict(rec['sections'], names=added)
                     names_added = len(labels)
-                # the card's own icons inside the boundary go with its labels: on levels 3 to 5 the
-                # coarse step left those labels out (lev_add_roads.py --drop-names), or they were stoned
-                drop = (not have and level <= 2) or 3 <= level <= 5 or stoned > 0
+                # the card's own icons inside the boundary go with its labels: the roads step (levels
+                # 1 and 2, rd_build.py --drop-names) and the coarse step (3 to 5, lev_add_roads.py
+                # --drop-names) left those labels out, or they were stoned. An icon at a label the
+                # record still has stays: the card's beside a label outside the area, or one an
+                # earlier pass gave an OSM name, so a second pass changes nothing
+                drop = True
+                named = {(e[2], e[3]) for e in got[0] if e[0] != ROAD_LABEL}
                 if icons or (drop and ICON_LAYER in layers):
                     from shapely.geometry import Point
-                    got25 = with_icons(layers.get(ICON_LAYER), icons, level, drop, lambda x, y: whole or land.contains(
-                        Point(lon0 + x / UNITS * w, lat0 + y / UNITS * h)))
+                    got25 = with_icons(layers.get(ICON_LAYER), icons, level, drop, lambda x, y: (x, y) not in named and (
+                        whole or land.contains(Point(lon0 + x / UNITS * w, lat0 + y / UNITS * h))))
                     if got25 is None or 0 < rec['nlayers'] <= ICON_LAYER:
                         st['icons_odd'] += 1
                     else:

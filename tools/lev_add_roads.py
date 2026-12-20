@@ -13,10 +13,10 @@ level-5 graph records from the level-2 graph of the tiles named, as lev_build.py
 clean-room file, and writes the hierarchy flags into those tiles.
 
 With --drop-names, the card's place, water and POI labels inside the boundary of a
-bg_osm.py extract (its pickle) are left out of the names sections, before the route labels
+bg_osm.py extract (a WKB file of it, or the pickle) are left out of the names sections, before the route labels
 are numbered: the background step writes OSM's labels there, and no road offset moves.
 
-    lev_add_roads.py --profile NAME [--l2-tile TILE ...] [--cells A,B] [--drop-names PICKLE] IN.DAT OUT.DAT [roads.json]
+    lev_add_roads.py --profile NAME [--l2-tile TILE ...] [--cells A,B] [--drop-names BOUNDARY] IN.DAT OUT.DAT [roads.json]
     --cells   the cells road_strip.py cut from IN.DAT, when not all of the profile's
 """
 import json
@@ -58,14 +58,16 @@ def seal(lev, dirs, cells):
     return lev_graph.seal_seams(graph, ours, cut, lev['fmt'])
 
 
-def drop_inside(pickle_path):
-    """lev_roads.DROP_NAMES for the boundary of bg_osm.py extract's pickle: the card's labels
-    inside it go (the background step writes OSM's there)."""
+def drop_inside(path):
+    """lev_roads.DROP_NAMES for the area boundary: a WKB file (build.py writes the bg_osm
+    extract's), or the extract's pickle itself. The card's labels inside it go (the background
+    step writes OSM's there)."""
     import pickle
     import shapely
     from shapely import wkb
-    with open(pickle_path, 'rb') as f:
-        inside = wkb.loads(pickle.load(f)['inside'])
+    with open(path, 'rb') as f:
+        raw = f.read()
+    inside = wkb.loads(raw if not raw.startswith(b'\x80') else pickle.loads(raw)['inside'])
     shapely.prepare(inside)
     units = 2048
 

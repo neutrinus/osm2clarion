@@ -334,23 +334,50 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
                 shutil.copyfile(os.path.join(fac, n), os.path.join(outmap, n))
         run(tool('road_strip.py'), '--profile', prof, '--cells', ','.join(cells), *pairs)
 
+    def osm_names():
+        return 'names' in (B.get('background') or '').split(',')
+
+    def names_dropped(step, done=None):
+        """Whether the roads or coarse step left the card's labels inside the area out (it does
+        with background names from OSM); done= records it. The background step checks it, so a
+        build resumed after the setting changed does not leave the area with no names, or both."""
+        path = j('names-dropped.json')
+        got = json.load(open(path)) if os.path.exists(path) else {}
+        if done is None:
+            return got.get(step)
+        got[step] = done
+        with open(path, 'w') as f:
+            json.dump(got, f)
+
+    def bg_boundary():
+        """The area boundary of the bg_osm extract on its own (WKB, a few MB), for the roads and
+        coarse steps' --drop-names: each of their processes reads it, not the whole bg.pickle."""
+        import pickle
+        src, out = bg_extract(), j('bg-inside.wkb')
+        if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(src):
+            with open(src, 'rb') as f:
+                inside = pickle.load(f)['inside']
+            with open(out, 'wb') as f:
+                f.write(inside)
+        return out
+
     def roads_step():
         args = ['--keep-names'] * bool(B.get('keep_names')) + ['--upper-names'] * bool(B.get('upper_names'))
-        if 'names' in (B.get('background') or '').split(','):
-            # the card's own labels inside the area give way to OSM's (background step), as on levels 3 to 5
-            args += ['--drop-names', bg_extract()]
+        # the card's own labels inside the area give way to OSM's (background step), as on levels 3 to 5
+        drop = ['--drop-names', bg_boundary()] if osm_names() else []
         if B.get('turn_restrictions'): args += ['--turn-restrictions', turns]
         if B.get('coarse_graph'): args += ['--coarse-words']   # the coarse step fills them
         # one roads.json for all cells, so the edge nodes of neighbours meet. What needs every
         # way of it is worked out once; each cell then reads its own ways, the cells side by side
         run(tool('rd_build.py'), '--profile', prof, *args, '--split', work, ','.join(cells), roads)
         near = {c: j(c + '.ways.json') for c in cells}
-        run_many([(tool('rd_build.py'), '--profile', prof, *args,
+        run_many([(tool('rd_build.py'), '--profile', prof, *args, *drop,
                    *(['--shape-index', shapes[cell]] if has_addr or B.get('frway') else []),     # the frway step reads them too
                    *(['--signposts', signs[cell]] if B.get('signposts') else []),
                    tile_src[cell], tile_roads[cell], cell, near[cell]) for cell in cells],
                  jobs_for(B, len(cells), 6))     # a dense cell (eastern Poland, 760,000 ways) peaks at 5.9 GB
         for c in cells: os.remove(near[c])
+        names_dropped('roads', bool(drop))
 
     def coarse():
         # With the graph on, this also writes hierarchy flags into the roads tile.
@@ -358,9 +385,10 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         # the seams are sealed towards the cells the strip step cut, which are the area's
         # with background names from OSM, the card's own labels inside the area go here, before the
         # route labels are numbered (a road shape points at its label by word offset)
-        drop = ['--drop-names', bg_extract()] if 'names' in (B.get('background') or '').split(',') else []
+        drop = ['--drop-names', bg_boundary()] if osm_names() else []
         run(tool('lev_add_roads.py'), '--profile', prof, '--cells', ','.join(cells), *graph, *drop, levs, lev_roads, roads)
         shutil.copyfile(lev_roads, lev_out)
+        names_dropped('coarse', bool(drop))
 
     def sec4():
         for cell in cells:
@@ -403,6 +431,13 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         for src, _dest, step in pairs:
             if not os.path.exists(src):
                 raise SystemExit('no %s; run from the %s step' % (src, step))
+        for step in ('roads', 'coarse'):
+            if names_dropped(step) is None:      # a work folder from before the record
+                print('WARNING: no record whether the %s step left the card\'s labels out; '
+                      'run from the roads step if [build] background names changed since' % step)
+            elif names_dropped(step) != osm_names():
+                raise SystemExit('the %s step ran with background names %s; they are %s now: run from the roads step'
+                                 % (step, 'on' if names_dropped(step) else 'off', 'on' if osm_names() else 'off'))
         themes = B.get('background')
         if not themes:
             for src, dest, _step in pairs:

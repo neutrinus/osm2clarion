@@ -493,7 +493,10 @@ class TestNewLabels(unittest.TestCase):
         from shapely.geometry import Point
         a = self.areas([('village', Point(LON + 0.5 * W, LAT + 0.25 * H), 'Żerniki')])
         new = bg_osm.redraw(a, self.icon_record([(0xc068, 0x4800, 100, 100, 'STARE')]), 1, LON, LAT, W, H, bg_osm.new_stats())
-        self.assertEqual([t for t, _ in self.icons(new)], [0xc00c, 0xc00c, 0xc023, 0xc050])
+        # the card's icon at its kept label stays, its icon with no label goes (0xc023), a class
+        # the background step does not write stays (0xc050)
+        self.assertEqual(self.icons(new)[0], (0xc00c, (100, 100)))
+        self.assertEqual([t for t, _ in self.icons(new)], [0xc00c, 0xc00c, 0xc050])
 
 
     def test_a_name_that_would_run_into_another_is_left_out(self):

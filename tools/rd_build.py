@@ -19,7 +19,7 @@ FMT = clarion_format.DEFAULT
 # --keep-names: (level, y, x, row, col) -> (label bytes, count) of the place, water and POI names
 # already in that parcel's background record
 KEEP_BASE = None
-# --drop-names PICKLE: (level, lon0, lat0, w, h) -> gone(x, y) or None (lev_add_roads.drop_inside):
+# --drop-names BOUNDARY: (level, lon0, lat0, w, h) -> gone(x, y) or None (lev_add_roads.drop_inside):
 # the card's place, water and POI labels inside the area boundary are left out, as the background
 # step writes OSM's there
 DROP_NAMES = None

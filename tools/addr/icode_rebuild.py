@@ -423,10 +423,12 @@ def main(argv):
     nlabels = len(ic.iso_entry(d, ordinal)[1])
     spec = json.load(open(a.spec))
     old_points = settlement_points(open(a.old_points, 'rb').read()) if a.old_points else None
-    new, pairs, tree = rebuild(d, ordinal, spec, nlabels, old_points)
+    isos = {o: ic.iso_entry(d, o)[0] for o in range(struct.unpack_from('>HH', d, ic.ISO_TABLE)[1])}
+    new, pairs, tree = rebuild(d, ordinal, spec, nlabels, old_points, isos)
     open(a.out, 'wb').write(new)
     if a.icadm:
-        adm, _p, _t = rebuild(open(a.icadm[0], 'rb').read(), ordinal, spec, nlabels, old_points)
+        # ICADMnnn has no ISO table of its own: the country rows are named by ICODE's
+        adm, _p, _t = rebuild(open(a.icadm[0], 'rb').read(), ordinal, spec, nlabels, old_points, isos)
         open(a.icadm[1], 'wb').write(adm)
     report(pairs)
     if a.moves_out:
