@@ -82,9 +82,9 @@ l2_classes = "wide"
 l2_simplify_metres = 5
 l2_graph = true
 speed_unit = "km/h"
-# Level 5 at the default 40% of the level-4 km puts 12,963 road shapes in one level-5 parcel,
-# past its 16-bit layer offsets (a unit holds 0xffff dwords). 20% keeps it inside.
-level5_share = 0.25
+# Level 5 at the factory share (fa_encode.LEVEL5_SHARE, 44% of the level-4 km): with level-5
+# shapes from the coarse graph (one per graph link) the fullest parcel (row 5, column 4) needs
+# offset word 27,694 of 65,535 (2026-12-19: 69 routes, 3,988 shapes in 4 records).
 
 [addr]
 # The card's kunta rows are gminas: OSM admin_level 7 (8 is every town and village). An address
