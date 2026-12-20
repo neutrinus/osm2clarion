@@ -1073,7 +1073,10 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
         return (*draw(1.0), Failures.count - before)
     stoned = 0
     if 'names' in areas.themes and fix is None and level >= 3 and rec['sections'].get('names'):
-        # the card's own names on the coarse levels go inside the boundary; OSM's take their place
+        # the card's own names on the coarse levels go inside the boundary; OSM's take their place.
+        # The coarse step leaves them out of the records it gives roads (lev_add_roads.py
+        # --drop-names); what is left here (a record with a road label or sub-table and no road of
+        # ours) is turned into road labels nobody points at, so no offset moves
         from shapely.geometry import Point
         sec2, stoned = tombstone_labels(rec['sections']['names'], lambda x, y: whole or land.contains(
             Point(lon0 + x / UNITS * w, lat0 + y / UNITS * h)))
@@ -1114,7 +1117,9 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                 if added is not None:
                     new_rec['sections'] = dict(rec['sections'], names=added)
                     names_added = len(labels)
-                drop = (not have and level <= 2) or stoned > 0
+                # the card's own icons inside the boundary go with its labels: on levels 3 to 5 the
+                # coarse step left those labels out (lev_add_roads.py --drop-names), or they were stoned
+                drop = (not have and level <= 2) or 3 <= level <= 5 or stoned > 0
                 if icons or (drop and ICON_LAYER in layers):
                     from shapely.geometry import Point
                     got25 = with_icons(layers.get(ICON_LAYER), icons, level, drop, lambda x, y: whole or land.contains(

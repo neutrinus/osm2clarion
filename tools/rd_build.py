@@ -1666,14 +1666,16 @@ def labels_unpadded(labels):
         q = p + 8 + (2 if flags & 0x4000 else 0); ln = struct.unpack_from('>H', labels, q)[0]; p = q + 2 + ln
     return labels[:p]
 
-def other_labels(b):
+def other_labels(b, gone=None):
     """(bytes, count) of the entries that are not road labels. A road label is tied to a road
-    string by its offset; the other kinds carry their own position and nothing points at them."""
+    string by its offset; the other kinds carry their own position and nothing points at them.
+    gone(x, y): an entry placed where it holds is left out too."""
     p = 0; out = b''; n = 0
     while p + 10 <= len(b):
         typ, flags = struct.unpack_from('>HH', b, p); q = p + 8 + (2 if flags & 0x4000 else 0)
         end = q + 2 + struct.unpack_from('>H', b, q)[0]
-        if typ != fa_encode.ROAD_LABEL: out += b[p:end]; n += 1
+        if typ != fa_encode.ROAD_LABEL and not (gone and gone(*struct.unpack_from('>HH', b, p + 4))):
+            out += b[p:end]; n += 1
         p = end
     return out, n
 

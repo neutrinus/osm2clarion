@@ -353,7 +353,10 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
         # With the graph on, this also writes hierarchy flags into the roads tile.
         graph = [x for c in cells for x in ('--l2-tile', tile_roads[c])] if B.get('coarse_graph') else []
         # the seams are sealed towards the cells the strip step cut, which are the area's
-        run(tool('lev_add_roads.py'), '--profile', prof, '--cells', ','.join(cells), *graph, levs, lev_roads, roads)
+        # with background names from OSM, the card's own labels inside the area go here, before the
+        # route labels are numbered (a road shape points at its label by word offset)
+        drop = ['--drop-names', bg_extract()] if 'names' in (B.get('background') or '').split(',') else []
+        run(tool('lev_add_roads.py'), '--profile', prof, '--cells', ','.join(cells), *graph, *drop, levs, lev_roads, roads)
         shutil.copyfile(lev_roads, lev_out)
 
     def sec4():
@@ -367,20 +370,8 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
                 shutil.copyfile(tile_roads[cell], dest)
             shutil.copyfile(dest, os.path.join(outmap, cell + '.DAT'))
 
-    def background():
-        # From the coarse and sec4 steps' own files every time, never from what an earlier run of
-        # this step left: with other themes, or with the background turned off, a resumed build
-        # must not keep the old run's water or labels.
-        pairs = [(tile_sec4[c], os.path.join(outmap, c + '.DAT'), 'sec4') for c in cells] + [(lev_roads, lev_out, 'coarse')]
-        for src, _dest, step in pairs:
-            if not os.path.exists(src):
-                raise SystemExit('no %s; run from the %s step' % (src, step))
-        themes = B.get('background')
-        if not themes:
-            for src, dest, _step in pairs:
-                shutil.copyfile(src, dest)
-            print('the card keeps its own background ([build] background is not set)')
-            return
+    def bg_extract():
+        """bg.pickle, the area's background shapes and boundary from OSM (bg_osm.py extract)."""
         areas_file = j('bg.pickle')
         extract = ['extract', need_osm(), areas_file, '--relation', ','.join(map(str, A['relations'])),
                    *(['--admin', B['background_admin']] if B.get('background_admin') else [])]
@@ -399,6 +390,23 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             if os.path.exists(stamp_file): os.remove(stamp_file)
             run(tool('bg_osm.py'), *extract)
             with open(stamp_file, 'w') as f: f.write(stamp)
+        return areas_file
+
+    def background():
+        # From the coarse and sec4 steps' own files every time, never from what an earlier run of
+        # this step left: with other themes, or with the background turned off, a resumed build
+        # must not keep the old run's water or labels.
+        pairs = [(tile_sec4[c], os.path.join(outmap, c + '.DAT'), 'sec4') for c in cells] + [(lev_roads, lev_out, 'coarse')]
+        for src, _dest, step in pairs:
+            if not os.path.exists(src):
+                raise SystemExit('no %s; run from the %s step' % (src, step))
+        themes = B.get('background')
+        if not themes:
+            for src, dest, _step in pairs:
+                shutil.copyfile(src, dest)
+            print('the card keeps its own background ([build] background is not set)')
+            return
+        areas_file = bg_extract()
         run(tool('bg_osm.py'), 'apply', '--profile', prof, areas_file, '--themes', themes,
             '--jobs', jobs_for(B, os.cpu_count() or 1, 4),      # each process holds the shapes: 3 GB for Poland
             *[f for src, dest, _step in pairs for f in (src, dest)])
