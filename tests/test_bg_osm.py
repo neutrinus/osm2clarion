@@ -549,7 +549,7 @@ class TestBorders(unittest.TestCase):
         from shapely.geometry import Polygon
         west = Polygon([(0, 0), (1, 0), (1, 1), (1, 2), (0, 2), (0, 1)])
         east = Polygon([(1, 0), (2, 0), (2, 2), (1, 2), (1, 1)])
-        got = bg_osm.border_lines({'4': [west, east]}, box(-1, -1, 3, 3))
+        got = bg_osm.border_lines({'4': [west, east]}, box(-1, -1, 3, 3), shared=True)
         self.assertAlmostEqual(sum(l.length for l in got['adm4']), 2.0, delta=0.01)
 
 
@@ -677,7 +677,7 @@ class TestOldNamesAndBorder(unittest.TestCase):
 
     def test_level_6_box_is_a_parcel_size(self):
         self.assertEqual(bg_osm.PARCEL[6], (88, 176 / 3))
-        self.assertIn(6, bg_osm.BORDER_TOL)
+        self.assertNotIn(6, bg_osm.BORDER_TOL)      # level 6 keeps the card's country border
         self.assertIn(6, bg_osm.MIN_AREA)
 
 

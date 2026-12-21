@@ -117,9 +117,15 @@ LINE_LEVELS = {'stream': (1, 2)}
 # name joined end to end) is at least this long. Measured on the 2011 card inside Poland: its
 # levels 4 and 5 draw about 8,800 km of the OSM rivers (lines and river areas of layer 8 class
 # 0x10 within 1.5 km; 8,809 km on level 4, 8,718 on level 5), and the OSM rivers of 80 km or
-# more come to 8,743 km (60 km: 11,352; 100 km: 7,124). Level 6 draws 3,262 km of river line,
-# between the 3,864 km of rivers of 200 km or more and the 2,831 of 250 km or more.
-RIVER_KM = {4: 80, 5: 80, 6: 200}
+# more come to 8,743 km (60 km: 11,352; 100 km: 7,124).
+# Level 6 (--level6), measured on the 2011 card's one level-6 record against OSM Poland: its
+# rivers inside Poland come to 3,246 km, the OSM rivers of 250 km whole length or more to 3,504
+# (200 km: 4,898; 300 km: 2,249). It draws 3 lakes in Poland, and OSM has 3 of 60 km2 or more
+# (the next is 48); a level-6 square parcel unit is about 9.4 km2 there, so 25 * 0.25 (AREA_FACTOR)
+# is about 59 km2. The speck floor changes nothing on this level (the record comes out byte for
+# byte the same with none), so it is the levels 3 and 4 one.
+L6_RIVER, L6_AREA, L6_SPECK = 250, 25, 50
+RIVER_KM = {4: 80, 5: 80, 6: L6_RIVER}
 PREFIX = {1: 0xc100, 2: 0x5000, 3: 0xa000, 4: 0x8000, 5: 0x8000, 6: 0x8000}   # a shape type's high byte, read off the 2011 card
 PARCEL = {1: (1 / 32, 1 / 48), 2: (1 / 8, 1 / 12), 3: (1 / 2, 1 / 3), 4: (2, 4 / 3), 5: (8, 16 / 3),
           6: (88, 176 / 3)}   # degrees of lon, lat; level 6 is one record for the whole card (EU 2011 box)
@@ -129,11 +135,11 @@ UNITS = 2048
 # quarter of that for lakes; OSM is cut into far more pieces, so the floors sit above it.
 # Level 5: built-up land 5th percentile 792 (22 shapes), so 1000 sits above it as 400 does
 # over level 4's 300.
-MIN_AREA = {1: 1500, 2: 600, 3: 500, 4: 400, 5: 1000, 6: 40}   # level 6: a lake of about 90 km2
+MIN_AREA = {1: 1500, 2: 600, 3: 500, 4: 400, 5: 1000, 6: L6_AREA}
 # A coarse level drops a piece smaller than its floor over this before the pieces are joined:
 # a town's blocks are each far below its floor. A level-5 parcel unit is 4 level-4 units each
 # way, so 800 = 50 * 16 drops pieces of the same ground size as levels 3 and 4 do.
-SPECK = {3: 50, 4: 50, 5: 800, 6: 50}
+SPECK = {3: 50, 4: 50, 5: 800, 6: L6_SPECK}
 AREA_FACTOR = {'runway': 0.05, 'built': 0.7, 'lake': 0.25, 'riverarea': 0.25, 'canalarea': 0.25, 'airport': 0.5, 'cemetery': 0.5,
                'golf': 0.5, 'retail': 0.5, 'sports': 0.5, 'industrial': 0.7, 'university': 0.5, 'hospital': 0.5}
 # OSM maps a town block by block and a wood stand by stand; the card draws one shape. Before
@@ -267,7 +273,7 @@ def ring_segments(polys, shared=False):
     return seg[n > 1] if shared else seg
 
 
-def border_lines(polys, edge, levels=ADMIN):
+def border_lines(polys, edge, levels=ADMIN, shared=False):
     """{kind: [line]} of {admin_level: [polygon]}, levels from the highest unit down: each
     stretch of border once, under the highest unit it bounds, inside the area only and none
     of the area's own outline (the card draws that itself). Neighbours share their OSM ways,
@@ -281,9 +287,9 @@ def border_lines(polys, edge, levels=ADMIN):
     shapely.prepare(rim)
     row = np.dtype((np.void, 32))
     for level, kind in zip(levels, ADMIN_KINDS):
-        # shared only: a unit's edge that no neighbour has is the country's own outline or,
-        # Polish regions ending at the shore, the coast (the card draws both itself)
-        seg = ring_segments(polys.get(level) or [], shared=True)
+        # shared (extract --border): a unit's edge that no neighbour has is the country's own
+        # outline or, where regions end at the shore inside the area, the coast: no region line
+        seg = ring_segments(polys.get(level) or [], shared)
         if not len(seg):
             continue
         new = seg[~np.isin(np.ascontiguousarray(seg).view(row).ravel(), np.ascontiguousarray(above).view(row).ravel())]
@@ -340,6 +346,8 @@ def extract(argv):
     levels = ADMIN
     if '--admin' in argv:
         i = argv.index('--admin'); levels = tuple(argv[i + 1].split(',')); del argv[i:i + 2]
+    shared = '--border' in argv
+    if shared: argv.remove('--border')
     if '--relation' in argv:
         i = argv.index('--relation'); rel = {int(v) for v in argv[i + 1].split(',')}; del argv[i:i + 2]
     src, dest = argv
@@ -416,7 +424,7 @@ def extract(argv):
     H().apply_file(src, locations=True, idx='flex_mem', filters=[osmium.filter.KeyFilter(*sorted(keys))])
     edge = boundary(rel, inside, src)
     near = edge.simplify(0.01).buffer(0.06)          # the outline in full detail takes very long to buffer
-    for kind, ls in border_lines({k: [p for p in v if p.intersects(near)] for k, v in admin.items()}, edge, levels).items():
+    for kind, ls in border_lines({k: [p for p in v if p.intersects(near)] for k, v in admin.items()}, edge, levels, shared).items():
         for l in ls:
             keep(kind, l)
     with open(dest, 'wb') as f:
@@ -449,6 +457,7 @@ class Areas:
         from shapely.geometry import box
         self.levels: set[int] | None = None  # only these levels are redrawn (apply --levels); None: all
         self.level6 = False                  # apply --level6: the one level-6 record of the card too
+        self.border = False                  # apply --border: the card's country border along OSM's (country_border)
         self.placed = {}                # (level, parcel column, row) -> boxes of the labels given there, in degrees
         self.had = {}                   # the same of the labels the card's records carry (note_labels)
         from shapely.strtree import STRtree
@@ -838,7 +847,11 @@ def note_labels(areas, plain, level, lon0, lat0, w, h):
 
 
 COUNTRY = 0x07                          # layer 11 line class of a country border
-BORDER_TOL = {1: 0.005, 2: 0.005, 3: 0.01, 4: 0.03, 5: 0.08, 6: 0.3}   # degrees: how far the card's border may lie from OSM's
+# How far the card's country border may lie from OSM's, in degrees. Measured on the 2011 card
+# along Poland's outline: of its border points within 20 km of OSM's outline, about 97% lie
+# within 100 m on levels 1 to 3, 250 m on level 4 and 500 m on level 5, and the share grows
+# little beyond (the rest are other countries' borders nearby); twice that, in degrees.
+BORDER_TOL = {1: 0.002, 2: 0.002, 3: 0.002, 4: 0.005, 5: 0.01}
 
 
 def country_border(layer, outline, rect, lon0, lat0, w, h):
@@ -855,7 +868,9 @@ def country_border(layer, outline, rect, lon0, lat0, w, h):
     card = [sh for g in groups if g['kind'] == LINE for sh in g['shapes'] if sh['type'] & 0xff == COUNTRY]
     if not card:
         return None
-    level = next((lv for lv, (pw, ph) in PARCEL.items() if abs(pw - w) < 1e-9 and abs(ph - h) < 1e-9), 6)
+    level = next((lv for lv, (pw, ph) in PARCEL.items() if abs(pw - w) < 1e-9 and abs(ph - h) < 1e-9), None)
+    if level not in BORDER_TOL:
+        return None
     tol = BORDER_TOL[level]
     ours = shapely.clip_by_rect(outline, *rect.bounds)
     if ours.is_empty:
@@ -1022,8 +1037,9 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                         continue
                     # the boundary crosses this parcel: the card's shape stays outside it
                     co = unit_coords(sh['pts'], lon0, lat0, w, h)
-                    if len(co) > 1 and not land.intersects(valid(Polygon(co)) if kind == POLY and len(co) >= 4 else LineString(co)):
-                        kept.append(sh); continue       # clear of the boundary: the card's shape as it is
+                    if level == 6 and len(co) > 1 and not land.intersects(valid(Polygon(co)) if kind == POLY and len(co) >= 4 else LineString(co)):
+                        # the one record of all Europe: a shape clear of the boundary stays as it is
+                        kept.append(sh); continue
                     if kind == POLY:
                         if len(co) < 4:
                             continue
@@ -1056,7 +1072,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
                     if not near:
                         continue
                     g = overlay('intersection', unary_union(near), land)
-                    if kinds[0] in ADMIN_KINDS:
+                    if areas.border and kinds[0] in ADMIN_KINDS:
                         # a region's outer edge is the country's own outline, at sea too (territorial
                         # waters): the card draws that as its country border, or not at all
                         g = overlay('difference', g, shapely.clip_by_rect(areas.outline, *rect.bounds).buffer(2 * w / UNITS, 2))
@@ -1106,7 +1122,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
             layers, nin, nout = draw(scale)
         new_rec = rec.copy()
         new_rec['layers'] = layers
-        if 'borders' in areas.themes and 11 in layers:
+        if areas.border and 'borders' in areas.themes and 11 in layers:
             got11 = country_border(layers[11], areas.outline, rect, lon0, lat0, w, h)
             if got11 is not None:
                 layers = dict(layers)
@@ -1364,6 +1380,8 @@ def main(argv):
     if '--levels' in argv:
         i = argv.index('--levels'); levels = {int(v) for v in argv[i + 1].split(',')}; del argv[i:i + 2]
     level6 = '--level6' in argv
+    border = '--border' in argv
+    if border: argv.remove('--border')
     if level6: argv.remove('--level6')
     if set(themes) - set(THEMES):
         raise SystemExit('themes are %s' % ', '.join(THEMES))
@@ -1372,6 +1390,7 @@ def main(argv):
     areas = Areas(argv[0], themes)
     areas.levels = levels
     areas.level6 = level6
+    areas.border = border
     is_lev = lambda path: os.path.basename(path).upper().startswith('LEV')
     if 'names' in areas.themes:
         # every file's own labels first, so that a new name near a parcel line keeps clear of the
