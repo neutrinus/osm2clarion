@@ -33,10 +33,13 @@ boundary only, on levels 1 and 2 (the tiles) and 3 to 5 (LEV3456R.DAT):
     names   25     point     -      the icon that goes with a name        1-2
 
 With --level6, level 6 (one record for the whole card, all of Europe) is drawn again inside the
-boundary: lakes of about 90 km2 and more, rivers of 200 km, the country border. A region's outer
-edge is the country's own outline: the borders theme draws no region line along it, and the
-card's country border near OSM's outline follows OSM (country_border).
-Everything else stays the card's: other classes of those layers, the country border elsewhere.
+boundary: its lakes and rivers (L6_AREA, L6_RIVER); the card's shapes clear of the boundary stay
+as they are.
+With --border (extract and apply), the card's country border near OSM's outline is drawn along
+OSM's (country_border, levels 1 to 5, within BORDER_TOL metres), and no region line runs along
+the area's own outline or the coast where the regions end at the shore.
+Everything else stays the card's: other classes of those layers, the country border elsewhere
+(and on level 6).
 A level-5 record also carries the roads of its parcel (w7/w8); they are kept as they are. Names are only added: lakes, waterways, national parks, parks, places and suburbs,
 airports, golf courses, shopping centres, stadiums, castles, theme parks, universities, town
 halls, museums, cemeteries. A tile whose roads step ran without --keep-names holds none of
@@ -49,8 +52,8 @@ A parcel wholly inside the boundary gets OSM's shapes of a class in place of the
 the boundary, cut at it, and gets OSM's inside. A record that does not rebuild byte for byte
 is left as it is.
 
-    bg_osm.py extract PBF OUT.pickle --relation ID[,ID] [--admin 4,6,8]
-    bg_osm.py apply --profile NAME AREAS.pickle [--themes green,water,built,rail,sites,borders,names] [--levels 5] [--level6] [--jobs N] FILE_IN FILE_OUT ...
+    bg_osm.py extract PBF OUT.pickle --relation ID[,ID] [--admin 4,6,8] [--border]
+    bg_osm.py apply --profile NAME AREAS.pickle [--themes green,water,built,rail,sites,borders,names] [--levels 5] [--border] [--level6] [--jobs N] FILE_IN FILE_OUT ...
 
 FILE is a map tile or LEV3456R.DAT. Meadows and grass are left out: the card draws none and
 in farmland they would paint whole parcels green. Needs osmium and shapely.
@@ -113,7 +116,7 @@ ADMIN = ('4', '6', '8')                             # admin_level of region, cou
 ADMIN_KINDS = ('adm4', 'adm6', 'adm8')
 RUNWAY_M = 45                                       # a runway's width where OSM gives none
 LINE_LEVELS = {'stream': (1, 2)}
-# A river is drawn on levels 4 to 6 only when the whole of it (whole_lengths: its pieces of one
+# A river is drawn on level 4 or 5 only when the whole of it (whole_lengths: its pieces of one
 # name joined end to end) is at least this long. Measured on the 2011 card inside Poland: its
 # levels 4 and 5 draw about 8,800 km of the OSM rivers (lines and river areas of layer 8 class
 # 0x10 within 1.5 km; 8,809 km on level 4, 8,718 on level 5), and the OSM rivers of 80 km or
@@ -286,10 +289,25 @@ def border_lines(polys, edge, levels=ADMIN, shared=False):
     rim = edge.boundary.buffer(4 * SIMPLIFY, 2)
     shapely.prepare(rim)
     row = np.dtype((np.void, 32))
+    shore = None
+    if shared:
+        # the outer edge of the highest units: the country's outline and, where the regions end
+        # at the shore inside the area (territorial waters), the coast
+        from shapely.ops import unary_union
+        top = next((polys[lv] for lv in levels if polys.get(lv)), None)
+        if top:
+            shore = unary_union(top).boundary.buffer(1e-7, 1)
+            shapely.prepare(shore)
     for level, kind in zip(levels, ADMIN_KINDS):
-        # shared (extract --border): a unit's edge that no neighbour has is the country's own
-        # outline or, where regions end at the shore inside the area, the coast: no region line
-        seg = ring_segments(polys.get(level) or [], shared)
+        seg = ring_segments(polys.get(level) or [], False)
+        if shore is not None and len(seg):
+            # shared (extract --border): an edge no neighbour of the level has is no region line
+            # where it lies on that outer edge; elsewhere (a unit alone in its parent, such as a
+            # town with no town beside it) it stays the unit's outline
+            both = ring_segments(polys.get(level) or [], True)
+            alone = ~np.isin(seg.view(row).ravel(), np.ascontiguousarray(both).view(row).ravel())
+            mx, my = (seg[:, 0] + seg[:, 2]) / 2, (seg[:, 1] + seg[:, 3]) / 2
+            seg = seg[~(alone & shapely.contains_xy(shore, mx, my))]
         if not len(seg):
             continue
         new = seg[~np.isin(np.ascontiguousarray(seg).view(row).ravel(), np.ascontiguousarray(above).view(row).ravel())]
@@ -847,11 +865,24 @@ def note_labels(areas, plain, level, lon0, lat0, w, h):
 
 
 COUNTRY = 0x07                          # layer 11 line class of a country border
-# How far the card's country border may lie from OSM's, in degrees. Measured on the 2011 card
-# along Poland's outline: of its border points within 20 km of OSM's outline, about 97% lie
-# within 100 m on levels 1 to 3, 250 m on level 4 and 500 m on level 5, and the share grows
-# little beyond (the rest are other countries' borders nearby); twice that, in degrees.
-BORDER_TOL = {1: 0.002, 2: 0.002, 3: 0.002, 4: 0.005, 5: 0.01}
+# How far the card's country border may lie from OSM's, in metres. Measured on the 2011 card
+# along Poland's outline (distances in metres, longitude scaled by the cosine of latitude). Of
+# the card's border points within 20 km of OSM's outline (level 1: 47,068, 2: 24,517, 3: 11,970,
+# 4: 4,911, 5: 1,724), 95.4, 95.5 and 95.1% lie within 100 m on levels 1 to 3, 94.7% within
+# 250 m on level 4 and 95.1% within 500 m on level 5; the share then grows by under 1% up to
+# 5 km (the rest are other countries' borders nearby, and Poland's own where the card's line
+# is older than OSM's). The tolerance is twice that.
+BORDER_TOL = {1: 200, 2: 200, 3: 200, 4: 500, 5: 1000}
+M_PER_DEG = 111320                     # metres in a degree of latitude
+
+
+def buffer_m(g, metres, lat):
+    """g (lon/lat) buffered by `metres` the same in every direction at latitude lat: a degree
+    of longitude is cos(lat) of a degree of latitude."""
+    import math
+    from shapely import affinity
+    k = math.cos(math.radians(lat))
+    return affinity.scale(affinity.scale(g, k, 1, origin=(0, 0)).buffer(metres / M_PER_DEG, 2), 1 / k, 1, origin=(0, 0))
 
 
 def country_border(layer, outline, rect, lon0, lat0, w, h):
@@ -871,16 +902,18 @@ def country_border(layer, outline, rect, lon0, lat0, w, h):
     level = next((lv for lv, (pw, ph) in PARCEL.items() if abs(pw - w) < 1e-9 and abs(ph - h) < 1e-9), None)
     if level not in BORDER_TOL:
         return None
-    tol = BORDER_TOL[level]
+    tol, lat = BORDER_TOL[level], lat0 + h / 2
     ours = shapely.clip_by_rect(outline, *rect.bounds)
     if ours.is_empty:
         return None
-    near_ours = ours.buffer(tol, 2)
+    if level >= 3:
+        ours = ours.simplify(w / UNITS * 0.4)      # as the other shapes of the coarse levels (Areas.tree)
+    near_ours = buffer_m(ours, tol, lat)
     card = [sh for sh in card if len(sh['pts']) > 1]
     geo = [LineString(unit_coords(sh['pts'], lon0, lat0, w, h)) for sh in card]
     if not geo:
         return None
-    near_card = unary_union(geo).buffer(tol, 2)
+    near_card = buffer_m(unary_union(geo), tol, lat)
     new = []
     for sh, g in zip(card, geo):
         if not g.intersects(near_ours):
@@ -1122,6 +1155,7 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
             layers, nin, nout = draw(scale)
         new_rec = rec.copy()
         new_rec['layers'] = layers
+        thin = nout                          # what a larger scale can thin: not the country border
         if areas.border and 'borders' in areas.themes and 11 in layers:
             got11 = country_border(layers[11], areas.outline, rect, lon0, lat0, w, h)
             if got11 is not None:
@@ -1176,8 +1210,9 @@ def redraw(areas, plain, level, lon0, lat0, w, h, st, drawn=None, draw_only=Fals
         # A retry starts from the original record, without these names or icons.
         if placed is not None:
             del placed[nplaced:]
-        if nout == 0:
-            # nothing of ours is left to thin and what must stay is still too much
+        if thin == 0:
+            # nothing of ours is left to thin and what must stay is still too much (the
+            # card's record stays, its country border included)
             st['kept_big'] += 1
             return None
         scale *= 2; st['thinned'] += 1
@@ -1331,8 +1366,8 @@ L6_DIR = 0x1300                         # the level-6 directory of LEV3456R.DAT 
 
 
 def apply_l6(areas, d, fmt, st):
-    """LEV3456R.DAT with its one level-6 record redrawn (lakes, large rivers, the country
-    border), the new record written at the end of the file; the same bytes where nothing changes."""
+    """LEV3456R.DAT with its one level-6 record redrawn (lakes, large rivers), the new record
+    written at the end of the file; the same bytes where nothing changes."""
     import clarion_bg
     from clarion_tile import addr_of, enc_addr, pad256
     nw = struct.unpack_from('>H', d, 0x1000)[0]
@@ -1380,9 +1415,9 @@ def main(argv):
     if '--levels' in argv:
         i = argv.index('--levels'); levels = {int(v) for v in argv[i + 1].split(',')}; del argv[i:i + 2]
     level6 = '--level6' in argv
+    if level6: argv.remove('--level6')
     border = '--border' in argv
     if border: argv.remove('--border')
-    if level6: argv.remove('--level6')
     if set(themes) - set(THEMES):
         raise SystemExit('themes are %s' % ', '.join(THEMES))
     if len(argv) < 3 or len(argv) % 2 != 1:
