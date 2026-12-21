@@ -669,7 +669,6 @@ def inside_links(ways, kind=lambda hw: fa_encode.layer_class(hw, 1)[1]):
             marked.add(frozenset((pts[0], pts[-1])))
     return frozenset(marked)
 
-
 JOINED = {}       # way id -> the id of the level-2 way it was joined into (join_ways)
 
 def join_ways(ways):

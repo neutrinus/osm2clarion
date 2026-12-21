@@ -74,8 +74,7 @@ import cws_sys
 import clarion_profile
 
 GENERATE_STEPS = ['prep', 'cards', 'poi', 'icons', 'addr', 'consent', 'cws', 'check']
-AREA_STEPS = ['factory', 'osm', 'strip', 'roads', 'coarse', 'sec4', 'background', 'cameras', 'icons', 'icode', 'addr', 'inter', 'point', 'ev',
-              'frway', 'master',
+AREA_STEPS = ['factory', 'osm', 'strip', 'roads', 'coarse', 'sec4', 'background', 'cameras', 'icons', 'icode', 'addr', 'inter', 'point', 'ev', 'frway', 'master',
               'card', 'font', 'cws', 'check']
 
 
@@ -446,8 +445,8 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             return
         areas_file = bg_extract()
         run(tool('bg_osm.py'), 'apply', '--profile', prof, areas_file, '--themes', themes,
-            *(['--border'] if B.get('background_border') else []),       # the card's country border along OSM's
             *(['--level6'] if B.get('background_level6') else []),
+            *(['--border'] if B.get('background_border') else []),       # the card's country border along OSM's
             '--jobs', jobs_for(B, os.cpu_count() or 1, 4),      # each process holds the shapes: 3 GB for Poland
             *[f for src, dest, _step in pairs for f in (src, dest)])
 
@@ -473,7 +472,6 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             run(tool('bg_osm.py'), *extract)
             with open(stamp_file, 'w') as f: f.write(stamp)
         return areas_file
-
 
     def cameras():
         """The area's tiles after the background step, with speed and red-light cameras
