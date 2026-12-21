@@ -179,6 +179,24 @@ class TestFormats(unittest.TestCase):
         import bg_osm
         self.assertEqual(bg_osm.fold('Park Władysława w Łodzi, Ółta'), b'PARK WLADYSLAWA W LODZI, OLTA')
 
+    def test_list_letters_needs_map_letters(self):
+        import tomllib
+        path = os.path.join(clarion_profile.ROOT, 'profiles', 'poland.toml')
+        with open(path, 'rb') as f:
+            data = tomllib.load(f)
+        data['build'] = dict(data['build'], list_letters=True)
+        data['build'].pop('map_letters', None)
+        try:
+            with self.assertRaises(SystemExit) as e:
+                clarion_profile.Profile(data, path)
+            self.assertIn('map_letters', str(e.exception))
+            data['build'].update(map_letters='pl', upper_names=True)
+            clarion_profile.Profile(data, path)
+            self.assertTrue(clarion_format.LIST_LETTERS)
+        finally:
+            clarion_format.list_letters(False)
+            clarion_format.map_letters('')
+
     def test_list_letters(self):
         import addre_io
         import point_v5

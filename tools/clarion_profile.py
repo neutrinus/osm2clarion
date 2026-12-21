@@ -96,10 +96,11 @@ class Profile:
             raise SystemExit('[build] map_letters needs [build] upper_names = true: a font slot holds a capital letter only')
         try:
             clarion_format.map_letters(letters)
+            # [build] list_letters = true: the same slots in the address, crossing and POI list
+            # names (their search keys stay ASCII)
+            clarion_format.list_letters(data.get('build', {}).get('list_letters', False))
         except ValueError as e:
             raise SystemExit('[build] %s' % e)
-        # [build] list_letters = true: the same slots in the address/POI list names (keys stay ASCII)
-        clarion_format.list_letters(data.get('build', {}).get('list_letters', False))
         l5 = rd.get('level5_share')               # level-5 km as a share of level-4 km; fa_encode's when unset
         self.level5_share = float(l5) if l5 is not None else None
         self.lift_secondary = bool(rd.get('lift_secondary', False))    # numbered secondary roads on level 4
