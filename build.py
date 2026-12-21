@@ -422,29 +422,6 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
                 shutil.copyfile(tile_roads[cell], dest)
             shutil.copyfile(dest, os.path.join(outmap, cell + '.DAT'))
 
-    def bg_extract():
-        """bg.pickle, the area's background shapes and boundary from OSM (bg_osm.py extract)."""
-        areas_file = j('bg.pickle')
-        extract = ['extract', need_osm(), areas_file, '--relation', ','.join(map(str, A['relations'])),
-                   *(['--admin', B['background_admin']] if B.get('background_admin') else []),
-                   *(['--border'] if B.get('background_border') else [])]
-        # the shapes read from the extract are the same until the extract, what is asked of it or
-        # the tool changes: a resumed or repeated build reads them once
-        st = os.stat(need_osm())
-        with open(tool('bg_osm.py'), 'rb') as f:
-            stamp = json.dumps([extract, st.st_size, st.st_mtime_ns, hashlib.sha1(f.read()).hexdigest()])
-        stamp_file = areas_file + '.stamp'
-        had = None
-        if os.path.exists(areas_file) and os.path.exists(stamp_file):
-            with open(stamp_file) as f: had = f.read()
-        if had == stamp:
-            print('the background shapes of this extract are in %s already' % areas_file)
-        else:
-            if os.path.exists(stamp_file): os.remove(stamp_file)
-            run(tool('bg_osm.py'), *extract)
-            with open(stamp_file, 'w') as f: f.write(stamp)
-        return areas_file
-
     def background():
         # From the coarse and sec4 steps' own files every time, never from what an earlier run of
         # this step left: with other themes, or with the background turned off, a resumed build
@@ -473,6 +450,30 @@ def area_steps(P, prof, base, out, work, area, osm, addresses=None, addr_area=No
             *(['--level6'] if B.get('background_level6') else []),
             '--jobs', jobs_for(B, os.cpu_count() or 1, 4),      # each process holds the shapes: 3 GB for Poland
             *[f for src, dest, _step in pairs for f in (src, dest)])
+
+    def bg_extract():
+        """bg.pickle, the area's background shapes and boundary from OSM (bg_osm.py extract)."""
+        areas_file = j('bg.pickle')
+        extract = ['extract', need_osm(), areas_file, '--relation', ','.join(map(str, A['relations'])),
+                   *(['--admin', B['background_admin']] if B.get('background_admin') else []),
+                   *(['--border'] if B.get('background_border') else [])]
+        # the shapes read from the extract are the same until the extract, what is asked of it or
+        # the tool changes: a resumed or repeated build reads them once
+        st = os.stat(need_osm())
+        with open(tool('bg_osm.py'), 'rb') as f:
+            stamp = json.dumps([extract, st.st_size, st.st_mtime_ns, hashlib.sha1(f.read()).hexdigest()])
+        stamp_file = areas_file + '.stamp'
+        had = None
+        if os.path.exists(areas_file) and os.path.exists(stamp_file):
+            with open(stamp_file) as f: had = f.read()
+        if had == stamp:
+            print('the background shapes of this extract are in %s already' % areas_file)
+        else:
+            if os.path.exists(stamp_file): os.remove(stamp_file)
+            run(tool('bg_osm.py'), *extract)
+            with open(stamp_file, 'w') as f: f.write(stamp)
+        return areas_file
+
 
     def cameras():
         """The area's tiles after the background step, with speed and red-light cameras

@@ -165,6 +165,7 @@ class TestFormats(unittest.TestCase):
             import bg_osm
             self.assertEqual(bg_osm.fold('Park Władysława'), b'PARK W\xa3ADYS\xa3AWA')
             self.assertEqual(bg_osm.fold('Łódź'), b'\xa3\xd3D\xb1')       # Ó is Latin-1's own
+            self.assertEqual(bg_osm.fold('Łódź'), b'\xa3\xd3D\xb1')       # Ó is Latin-1's own
             self.assertRaises(ValueError, clarion_format.map_letters, 'xx')
             clarion_format.map_letters('hr')                  # a slot comes before the factory's spelling (Đ as DJ)
             self.assertEqual(QY7.label('Franje Tuđmana'), b'Franje Tu\xa5mana')

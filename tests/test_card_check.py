@@ -61,7 +61,7 @@ class TestBaseRules(unittest.TestCase):
         base = lev({'plain': b'old'}, {'plain': b'keep'})
         self.assertEqual(card_check.lev_outside_cells(lev({'plain': b'ours'}, {'plain': b'keep'}), base, sq), [])
         self.assertEqual(card_check.lev_outside_cells(lev({'plain': b'ours'}, None), base, sq), [(2, 4, 28, 28)])
-        # a level the build drew whole from OSM (level 6 by the background step) is not held to the base
+        # a level the build drew whole from OSM (level 6 with background_level6) is not held to the base
         self.assertEqual(card_check.lev_outside_cells(lev({'plain': b'ours'}, None), base, sq, {4}), [])
 
 
